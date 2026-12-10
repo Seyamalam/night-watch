@@ -1,0 +1,58 @@
+import { compileRuleText } from '../src/compiler';
+
+function assertDeep(actual: any, expected: any, label: string) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+  console.log('PASS', label);
+}
+function when(text: string) {
+  const compiled = compileRuleText(text);
+  if (!compiled) throw new Error(`did not compile: ${text}`);
+  return compiled.when;
+}
+
+assertDeep(
+  when('If the amount is 100 Taka or more, decline it as card testing, and keep checking the rest.'),
+  { fact: 'event.amount', op: 'gte', value: 100 },
+  'amount comparison'
+);
+assertDeep(
+  when('If it is not the case that both the amount is 100 Taka or more and the customer is elderly, decline it as card testing, and keep checking the rest.'),
+  { not: { all: [
+    { fact: 'event.amount', op: 'gte', value: 100 },
+    { fact: 'event.customer.segment', op: 'eq', value: 'ELDERLY' },
+  ] } },
+  'group negation'
+);
+assertDeep(
+  when('If the merchant country is one of these: "BD", "IN", decline it as card testing, and keep checking the rest.'),
+  { fact: 'event.merchant.country', op: 'in', value: ['BD', 'IN'] },
+  'enum list'
+);
+assertDeep(
+  when('If the memo contains any of these, ignoring case: "cash", "urgent", decline it as mule activity, and keep checking the rest.'),
+  { fact: 'event.memo', op: 'contains_any', value: ['cash', 'urgent'] },
+  'memo substring list'
+);
+assertDeep(
+  when('If the number of transfers or MFS cash-outs on the same device whose amount is at least 10000 Taka in the 60 minutes before this event is 2 or more, decline it as an account takeover, and keep checking the rest.'),
+  { fact: 'f.dev_big_60m', op: 'gte', value: 2 },
+  'amount-filtered device feature'
+);
+assertDeep(
+  when('If the number of card payments of at most 100 Taka on the same card in the 10 minutes before this event is 2 or more, decline it as card testing, and keep checking the rest.'),
+  { fact: 'f.small_card_10m', op: 'gte', value: 2 },
+  'small card feature'
+);
+assertDeep(
+  when('If the number of transfers, MFS cash-outs, card payments or bill payments from the same account in the 60 minutes before this event is 2 or more, hold it for the analysts as mule activity, and keep checking the rest.'),
+  { fact: 'f.out_cnt_60m', op: 'gte', value: 2 },
+  'outgoing payment count feature'
+);
+assertDeep(
+  when('If the number of different sender accounts among transfers to the same payee account in the 60 minutes before this one, counting this payment too, is 2 or more, hold it for the analysts as mule activity, and keep checking the rest.'),
+  { fact: 'f.senders_to_cp_60m', op: 'gte', value: 2 },
+  'inclusive sender feature'
+);
+console.log('compiler tests passed');
