@@ -574,6 +574,7 @@ export class SessionCoordinator {
     if ((lower && Date.parse(event.ts) <= Date.parse(lower.ts)) || (upper && Date.parse(event.ts) >= Date.parse(upper.ts))) {
       return err(400, 'INVALID_FIELD');
     }
+    if (known.some((x) => x.type === 'SESSION_END' && x.seq < seq)) return err(400, 'INVALID_FIELD');
 
     const item: PendingItem = { payload: event, waiters: [] };
     this.pending.set(seq, item);
