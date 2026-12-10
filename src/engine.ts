@@ -129,10 +129,11 @@ function validateEvent(event: any, state: NightState): any | null {
   const req = REQUIRED[event.type] || [];
   if (missing(event, req)) return err(400, 'MISSING_FIELD');
 
-  if ('amount' in event && (!int(event.amount) || event.amount <= 0)) return err(400, 'INVALID_FIELD');
-  if ('account_id' in event && !str(event.account_id)) return err(400, 'INVALID_FIELD');
-  if ('memo' in event && event.memo !== null && !str(event.memo)) return err(400, 'INVALID_FIELD');
-  if ('customer' in event) {
+  if ((MONEY_OUT_TYPES.has(event.type) || MONEY_IN_TYPES.has(event.type)) && (!int(event.amount) || event.amount <= 0)) return err(400, 'INVALID_FIELD');
+  if ((MONEY_OUT_TYPES.has(event.type) || MONEY_IN_TYPES.has(event.type)) && !str(event.account_id)) return err(400, 'INVALID_FIELD');
+  if ((event.type === 'TRANSFER' || event.type === 'MFS_CASHOUT') && 'memo' in event && event.memo !== null && !str(event.memo)) return err(400, 'INVALID_FIELD');
+  const hasCustomer = ['TRANSFER', 'MFS_CASHOUT', 'CARD_TXN', 'BILL_PAY', 'REMITTANCE_IN', 'SALARY_CREDIT', 'LOGIN', 'DEVICE_CHANGE', 'PASSWORD_RESET', 'BENEFICIARY_ADD', 'SIM_SWAP'].includes(event.type);
+  if (hasCustomer) {
     const e = validateCustomer(event.customer);
     if (e) return err(400, e);
   }
