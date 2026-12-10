@@ -359,7 +359,10 @@ function semanticLeaf(raw: string): any {
     if (hasComplexEnumOperator(x)) return null;
     return { fact: 'event.type', op: 'eq', value: eventTypeValue(s) };
   }
-  if (/amount/.test(x)) return leaf('event.amount', valueComparison(s));
+  if (/amount/.test(x)) {
+    if (/in the \d+ minutes|earlier|latest|sum|total|number|count|largest|maximum|biggest|same account|same customer|same card|same device/.test(x)) return null;
+    return leaf('event.amount', valueComparison(s));
+  }
   if (/rail/.test(x) || /sent by|transfer rail/.test(x)) {
     if (hasComplexEnumOperator(x)) return null;
     const v = enumValueFromWords(s);
@@ -396,17 +399,26 @@ function semanticLeaf(raw: string): any {
   }
   if (/payee bank|counterparty bank/.test(x)) return leaf('event.counterparty.bank', valueComparison(s));
   if (/payee name|counterparty name/.test(x)) return leaf('event.counterparty.name', valueComparison(s));
-  if (/payee account|counterparty account/.test(x)) return leaf('event.counterparty.account_id', valueComparison(s));
+  if (/payee account|counterparty account/.test(x)) {
+    if (/sender|payer|different|number|count|minutes|before this/.test(x)) return null;
+    return leaf('event.counterparty.account_id', valueComparison(s));
+  }
   if (/first_seen|first seen/.test(x)) return leaf('event.counterparty.first_seen', valueComparison(s));
   if (/beneficiary account/.test(x)) return leaf('event.beneficiary.account_id', valueComparison(s));
   if (/beneficiary bank/.test(x)) return leaf('event.beneficiary.bank', valueComparison(s));
   if (/beneficiary name/.test(x)) return leaf('event.beneficiary.name', valueComparison(s));
   if (/device/.test(x) && /old/.test(x)) return leaf('event.old_device_id', valueComparison(s));
   if (/device/.test(x) && /new/.test(x)) return leaf('event.new_device_id', valueComparison(s));
-  if (/device/.test(x)) return leaf('event.device_id', valueComparison(s));
+  if (/device/.test(x)) {
+    if (/different|number|count|minutes|before this|same device|latest|earlier/.test(x)) return null;
+    return leaf('event.device_id', valueComparison(s));
+  }
   if (/geo|city|district|place/.test(x)) return leaf('event.geo', valueComparison(s));
   if (/agent/.test(x)) return leaf('event.agent_id', valueComparison(s));
-  if (/card/.test(x)) return leaf('event.card_id', valueComparison(s));
+  if (/card/.test(x)) {
+    if (/payment|number|count|minutes|before this|same card|largest|maximum|biggest/.test(x)) return null;
+    return leaf('event.card_id', valueComparison(s));
+  }
   if (/reset method|method/.test(x)) return leaf('event.method', valueComparison(s));
   if (/login|log ?in|success/.test(x) && /succeeded|success|worked/.test(x)) {
     if (/\bnot\b|did not|didn't|failed/.test(x)) return { fact: 'event.success', op: 'eq', value: false };
