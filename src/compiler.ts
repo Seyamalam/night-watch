@@ -47,6 +47,7 @@ function scanSplitWord(s: string, word: string): string[] {
       const rest = s.slice(i + w.length).trimStart().toLowerCase();
       // "or more" and "or less" are comparison operators, not logical OR.
       if (word === 'or' && (rest.startsWith('more') || rest.startsWith('less') || rest.startsWith('null'))) continue;
+      if (word === 'and' && rest.startsWith('whose time')) continue;
       parts.push(s.slice(start, i));
       i += w.length - 1;
       start = i + 1;
@@ -381,12 +382,13 @@ function semanticLeaf(raw: string): any {
   }
 
   // Minutes-since features.
-  if (/sim/.test(x) && /minutes?\s+ago|minutes?\s+since|latest sim/.test(x)) return featureNumeric(s, 'f.mins_since_sim_swap');
-  if (/password reset/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_reset');
-  if ((/device change|changed device/.test(x) && /minutes?\s+ago|minutes?\s+since|time since|how long since/.test(x)) || (/time since/.test(x) && /changed device|device change/.test(x))) return featureNumeric(s, 'f.mins_since_device_change');
-  if (/failed[^\n]*log ?in/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x) && !/times? in/.test(x)) return featureNumeric(s, 'f.mins_since_fail');
-  if (/successful(?:ly)?[^\n]*log ?in|last logged in/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_login');
-  if (/outgoing payment/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x) && !/in the \d+ minutes/.test(x)) return featureNumeric(s, 'f.mins_since_out');
+  const minutesSinceWording = /minutes?\s+ago|minutes?\s+since|minutes?\s+from|whole minutes/.test(x);
+  if (/sim/.test(x) && (minutesSinceWording || /latest sim/.test(x))) return featureNumeric(s, 'f.mins_since_sim_swap');
+  if (/password reset/.test(x) && minutesSinceWording) return featureNumeric(s, 'f.mins_since_reset');
+  if ((/device change|changed device/.test(x) && (minutesSinceWording || /time since|how long since/.test(x))) || (/time since/.test(x) && /changed device|device change/.test(x))) return featureNumeric(s, 'f.mins_since_device_change');
+  if (/failed[^\n]*log ?in/.test(x) && minutesSinceWording && !/times? in/.test(x)) return featureNumeric(s, 'f.mins_since_fail');
+  if (/successful(?:ly)?[^\n]*log ?in|last logged in/.test(x) && minutesSinceWording) return featureNumeric(s, 'f.mins_since_login');
+  if ((/outgoing payment/.test(x) || (/latest[^\n]*(?:transfer|cash-out|card payment|bill payment)/.test(x) && /same account/.test(x))) && minutesSinceWording && !/in the \d+ minutes/.test(x)) return featureNumeric(s, 'f.mins_since_out');
 
   // Device-specific failed logins must win over customer failed-login features.
   if (/same device/.test(x) && /failed/.test(x) && windowOf(s) === 30) return featureNumeric(s, 'f.dev_fail_30m');
@@ -407,7 +409,7 @@ function semanticLeaf(raw: string): any {
     const countLike = /number|count|times|payments?/.test(x) && !/sum|total|amount/.test(x);
     const sumLike = /sum|total|combined|amount/.test(x);
     if (sumLike && w) {
-      if (/current event (?:also )?counts|including this|include this|counting this|this one included/.test(x) && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
+      if (/current event (?:also )?(?:counts|counting)|including this|include this|counting this|this one included/.test(x) && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
       if ([15, 30, 60, 90].includes(w)) return featureNumeric(s, `f.out_sum_${w}m`);
     }
     if (countLike && w) {
@@ -439,7 +441,7 @@ function semanticLeaf(raw: string): any {
     if (w === 10 && /same account|account/.test(x)) return featureNumeric(s, 'f.cashouts_10m');
     if (w === 60 && /same customer|customer/.test(x)) return featureNumeric(s, 'f.cash_count_60m');
   }
-  if (/largest transfer|maximum transfer|biggest transfer/.test(x) && windowOf(s) === 60) return featureNumeric(s, 'f.tr_max_60m');
+  if (/largest|maximum|biggest/.test(x) && /transfer/.test(x) && !/cash-out|card payment|bill payment/.test(x) && windowOf(s) === 60) return featureNumeric(s, 'f.tr_max_60m');
   if (/new payee|never paid|not paid this payee|first_seen is missing|first seen.*missing|null/.test(x) && /sum|total/.test(x) && windowOf(s) === 90) return featureNumeric(s, 'f.out_new_sum_90m');
 
   // Distinct sender/payer/device features.
