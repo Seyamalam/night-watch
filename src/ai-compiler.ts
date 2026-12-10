@@ -256,9 +256,9 @@ export async function compileRuleWithAI(rule: any, ai: any, gatewayApiKey?: stri
 Compile this one rule. Keep the id exactly. Input rule JSON:
 ${JSON.stringify(rule)}
 Return only the output JSON object.`;
-  const deadline = Date.now() + 6200;
+  const deadline = Date.now() + 4500;
   const gatewayPromise = gatewayApiKey ? compileWithGateway(rule, gatewayApiKey, user, deadline) : Promise.resolve(null);
-  for (let attempt = 0; ai && attempt < 2 && Date.now() < deadline; attempt++) {
+  for (let attempt = 0; ai && attempt < 1 && Date.now() < deadline; attempt++) {
     try {
       const result = await withTimeout(ai.run(MODEL, {
         messages: [

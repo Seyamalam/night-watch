@@ -334,6 +334,7 @@ export class NightState {
     for (const [index, rule] of (input.rules || []).entries()) {
       const compiled = compileRuleText(rule.text);
       if (compiled) rules[index] = { id: rule.id, priority: rule.priority, enabled: rule.enabled, ...compiled };
+      else if (rule.enabled === false) rules[index] = { id: rule.id, priority: rule.priority, enabled: rule.enabled, ...compileRuleAsMissing(rule.text) };
       else aiJobs.push({ index, rule });
     }
     if (aiJobs.length) {
@@ -427,9 +428,16 @@ export class NightState {
         if (rule.stop) break;
       }
     }
-    const finalRule = matched[matched.length - 1];
-    const outcome = finalRule ? finalRule.then : this.ruleset.default;
-    const reasons = matched.length ? matched.map((r) => r.then.reason || 'NONE') : [this.ruleset.default?.reason || 'NONE'];
+    let outcome = this.ruleset.default;
+    let winning: any[] = [];
+    if (matched.length) {
+      const rank = (decision: string) => decision === 'DECLINE' ? 3 : decision === 'HOLD' ? 2 : 1;
+      const best = Math.max(...matched.map((r) => rank(r.then?.decision)));
+      winning = matched.filter((r) => rank(r.then?.decision) === best);
+      outcome = winning[0].then;
+    }
+    let reasons = winning.length ? winning.map((r) => r.then.reason || 'NONE') : [this.ruleset.default?.reason || 'NONE'];
+    if (reasons.length > 1) reasons = reasons.filter((r) => r !== 'NONE');
     return {
       decision: outcome.decision,
       reason_codes: reasons.length ? reasons : ['NONE'],
@@ -543,6 +551,15 @@ function validateSequencedEvent(event: any, state: NightState): any | null {
   return null;
 }
 
+function sameDeliveredPayload(a: any, b: any): boolean {
+  if (!isObject(a) || !isObject(b)) return deepEqual(a, b);
+  const aa = { ...a };
+  const bb = { ...b };
+  delete aa.received_at;
+  delete bb.received_at;
+  return deepEqual(aa, bb);
+}
+
 interface PendingItem {
   payload: any;
   waiters: Array<(value: any) => void>;
@@ -559,8 +576,9 @@ export class SessionCoordinator {
   results = new Map<number, any>();
   pending = new Map<number, PendingItem>();
   givenUp = new Set<number>();
-  gapStartedAt: number | null = null;
   gapTimer: any = null;
+  gapEpoch = 0;
+  gapExpiredFor: number | null = null;
 
   validationState(): NightState {
     if (this.state.started) return this.state;
@@ -591,12 +609,12 @@ export class SessionCoordinator {
     if (seq !== null) {
       const prior = this.results.get(seq);
       if (prior) {
-        if (!deepEqual(prior.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
+        if (!sameDeliveredPayload(prior.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
         return { status: prior.status, body: prior.body };
       }
       const existingPending = this.pending.get(seq);
       if (existingPending) {
-        if (!deepEqual(existingPending.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
+        if (!sameDeliveredPayload(existingPending.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
         return new Promise((resolve) => existingPending.waiters.push(resolve));
       }
     }
@@ -613,6 +631,13 @@ export class SessionCoordinator {
     return promise;
   }
 
+  clearGapTimer() {
+    if (this.gapTimer) clearTimeout(this.gapTimer);
+    this.gapTimer = null;
+    this.gapExpiredFor = null;
+    this.gapEpoch++;
+  }
+
   scheduleAdvance(): Promise<void> {
     this.advanceChain = this.advanceChain.catch(() => undefined).then(() => this.advanceLoop());
     return this.advanceChain;
@@ -620,6 +645,12 @@ export class SessionCoordinator {
 
   async advanceLoop() {
     while (true) {
+      for (const [seq, staleItem] of [...this.pending.entries()]) {
+        if (seq < this.nextSeq || this.givenUp.has(seq)) {
+          this.pending.delete(seq);
+          for (const resolve of staleItem.waiters) resolve(err(409, 'STALE_SEQ'));
+        }
+      }
       const item = this.pending.get(this.nextSeq);
       if (item) {
         this.pending.delete(this.nextSeq);
@@ -633,29 +664,33 @@ export class SessionCoordinator {
         this.results.set(this.nextSeq, stored);
         for (const resolve of item.waiters) resolve({ status: result.status, body: result.body });
         this.nextSeq++;
-        this.gapStartedAt = null;
+        this.clearGapTimer();
         continue;
       }
 
       const future = [...this.pending.keys()].filter((s) => s > this.nextSeq).sort((a, b) => a - b)[0];
       if (future === undefined) {
-        this.gapStartedAt = null;
+        this.clearGapTimer();
         break;
       }
 
       const gapMs = this.state.config?.gap_timeout_ms ?? 1500;
-      if (this.gapStartedAt === null) {
-        this.gapStartedAt = Date.now();
-        if (this.gapTimer) clearTimeout(this.gapTimer);
-        this.gapTimer = setTimeout(() => void this.scheduleAdvance(), gapMs + 5);
-        break;
-      }
-
-      if (Date.now() - this.gapStartedAt >= gapMs) {
+      if (this.gapExpiredFor === this.nextSeq) {
         for (let s = this.nextSeq; s < future; s++) this.givenUp.add(s);
         this.nextSeq = future;
-        this.gapStartedAt = null;
+        this.clearGapTimer();
         continue;
+      }
+
+      if (!this.gapTimer) {
+        const missingSeq = this.nextSeq;
+        const epoch = ++this.gapEpoch;
+        this.gapTimer = setTimeout(() => {
+          if (epoch !== this.gapEpoch) return;
+          this.gapTimer = null;
+          this.gapExpiredFor = missingSeq;
+          void this.scheduleAdvance();
+        }, gapMs);
       }
       break;
     }

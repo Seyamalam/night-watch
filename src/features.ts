@@ -13,7 +13,7 @@ function keyOf(event: any, key: string): any {
     case 'account': return event.account_id;
     case 'customer': return event.customer?.id;
     case 'card': return event.card_id;
-    case 'device': return event.device_id;
+    case 'device': return ['TRANSFER', 'LOGIN', 'PASSWORD_RESET'].includes(event.type) ? event.device_id : undefined;
     case 'payee': return event.counterparty?.account_id;
     default: return undefined;
   }
@@ -229,7 +229,7 @@ export function computeFact(name: string, event: any, state: any): any {
       if (!MONEY_OUT_TYPES.has(event.type)) return undefined;
       return Number(event.ts.slice(11, 13));
     case 'txn.geo_is_home':
-      if (!MONEY_OUT_TYPES.has(event.type) || event.geo === undefined || event.geo === null) return undefined;
+      if (!['TRANSFER', 'MFS_CASHOUT'].includes(event.type) || event.geo === undefined || event.geo === null) return undefined;
       return event.geo === event.customer?.home_geo;
     case 'txn.amount_pct_of_monthly_avg':
       if (!MONEY_OUT_TYPES.has(event.type) || typeof event.amount !== 'number') return undefined;

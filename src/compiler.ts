@@ -219,11 +219,12 @@ function parseList(text: string): any[] {
 }
 
 function numericComparison(s: string): { op: string; value: number } | null {
+  s = maskQuoted(s);
   const tests: Array<[RegExp, string]> = [
     [/\bat least\s+(-?\d+)\b(?!\s*(?:minutes|minute)\s+before)/i, 'gte'],
-    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|days?\s+ago|days?|percent|%)?\s+or more\b/i, 'gte'],
+    [/(?<![\w-])(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|days?\s+ago|days?|percent|%)?\s+or more\b/i, 'gte'],
     [/\bno more than\s+(-?\d+)\b/i, 'lte'],
-    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|days?\s+ago|days?|percent|%)?\s+or less\b/i, 'lte'],
+    [/(?<![\w-])(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|days?\s+ago|days?|percent|%)?\s+or less\b/i, 'lte'],
     [/\bmore than\s+(-?\d+)\b/i, 'gt'],
     [/\bless than\s+(-?\d+)\b/i, 'lt'],
     [/\b(?:equal(?:\s+to)?|equals(?:\s+to)?)\s+(?:the number\s+)?(-?\d+)\b/i, 'eq'],
@@ -238,24 +239,25 @@ function numericComparison(s: string): { op: string; value: number } | null {
 }
 
 function valueComparison(s: string): { op: string; value: any } | null {
-  if (/is missing or null|are missing or null|missing or null/i.test(s)) return { op: 'is_missing', value: null };
-  if (/contains any of these, ignoring case|contains any of an empty list/i.test(s)) return { op: 'contains_any', value: parseList(s) };
-  if (/is none of|are none of|none of an empty list/i.test(s)) return { op: 'not_in', value: parseList(s) };
-  if (/is one of|are one of|(?<!n)one of an empty list/i.test(s)) return { op: 'in', value: parseList(s) };
-  if (/is not equal to|is something other than|are not equal to/i.test(s)) {
-    if (/\bnull\b\s*$/i.test(s)) return { op: 'neq', value: null };
+  const plain = maskQuoted(s);
+  if (/is missing or null|are missing or null|missing or null/i.test(plain)) return { op: 'is_missing', value: null };
+  if (/contains any of these, ignoring case|contains any of an empty list/i.test(plain)) return { op: 'contains_any', value: parseList(s) };
+  if (/is none of|are none of|none of an empty list/i.test(plain)) return { op: 'not_in', value: parseList(s) };
+  if (/is one of|are one of|(?<!n)one of an empty list/i.test(plain)) return { op: 'in', value: parseList(s) };
+  if (/is not equal to|is something other than|are not equal to/i.test(plain)) {
+    if (/\bnull\b\s*$/i.test(plain)) return { op: 'neq', value: null };
     const q = s.match(/"([^"]*)"/);
     if (q) return { op: 'neq', value: q[1] };
     const n = s.match(/(-?\d+)(?:\s*(?:taka|minutes?|days?|percent|%))?\s*$/i);
     if (n) return { op: 'neq', value: Number(n[1]) };
-    const b = s.match(/\b(true|false)\s*$/i);
+    const b = plain.match(/\b(true|false)\s*$/i);
     if (b) return { op: 'neq', value: b[1].toLowerCase() === 'true' };
   }
   const nc = numericComparison(s);
   if (nc) return nc;
-  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+null\b/i.test(s)) return { op: 'eq', value: null };
-  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+true\b/i.test(s)) return { op: 'eq', value: true };
-  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+false\b/i.test(s)) return { op: 'eq', value: false };
+  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+null\b/i.test(plain)) return { op: 'eq', value: null };
+  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+true\b/i.test(plain)) return { op: 'eq', value: true };
+  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+false\b/i.test(plain)) return { op: 'eq', value: false };
   const quoted = [...s.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
   if (quoted.length) return { op: 'eq', value: quoted[quoted.length - 1] };
   return null;
@@ -280,17 +282,22 @@ function featureNumeric(s: string, fact: string) {
 }
 
 function tailFeatureNumeric(s: string, fact: string) {
-  const matches = [...s.matchAll(/\b(?:is|are|was|were)\s+(?=(?:the number\s+)?-?\d)/gi)];
-  const last = matches[matches.length - 1];
-  const tail = last && last.index !== undefined ? s.slice(last.index) : s;
+  const boundary = /before this (?:event|one)/i.exec(s);
+  let tail = boundary ? s.slice(boundary.index + boundary[0].length) : s;
+  if (!boundary) {
+    const matches = [...s.matchAll(/\b(?:is|are|was|were)\s+(?=(?:the number\s+)?-?\d)/gi)];
+    const last = matches[matches.length - 1];
+    tail = last && last.index !== undefined ? s.slice(last.index) : s;
+  }
   return leaf(fact, numericComparison(tail) || valueComparison(tail));
 }
 
 function sameAsHome(s: string) {
-  if (/home|usual city|usual district|usual place|home geo/i.test(s)) {
+  const plain = maskQuoted(s);
+  if (/home|usual city|usual district|usual place|home geo/i.test(plain)) {
     const cmp = valueComparison(s);
     if (cmp) return leaf('txn.geo_is_home', cmp);
-    if (/not|outside|away from|different|other than/i.test(s)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
+    if (/not|outside|away from|different|other than/i.test(plain)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
     return { fact: 'txn.geo_is_home', op: 'eq', value: true };
   }
   return null;
@@ -350,9 +357,9 @@ function normalizeEnumValueForFact(fact: string, value: any): any {
     if (/aged 60 or more|60\+/.test(value.toLowerCase())) return '60+';
     return ['18-25', '26-35', '36-45', '46-59', '60+'].includes(value) ? value : value;
   }
-  if (fact === 'event.customer.segment') return value.toUpperCase().replace(/\s+|-/g, '_');
+  if (fact === 'event.customer.segment') return enumValueFromWords(value) || value.toUpperCase().replace(/\s+|-/g, '_');
   if (fact === 'event.rail' || fact === 'event.entry_mode' || fact === 'event.verdict') {
-    return value.toUpperCase().replace(/\s+|-/g, '_');
+    return enumValueFromWords(value) || value.toUpperCase().replace(/\s+|-/g, '_');
   }
   return value;
 }
@@ -390,14 +397,14 @@ function enumAwareLeaf(s: string, fact: string) {
 
 function semanticLeaf(raw: string): any {
   const s = stripWrapping(raw).replace(/^that\s+/i, '');
-  const x = s.toLowerCase();
+  const x = maskQuoted(s).toLowerCase();
 
   // Exact semantic shortcuts whose wording implies a boolean comparison. Do not
   // steal aggregate feature phrases such as sums to new payees.
   if (/whether\s+(?:the\s+)?payee is new/.test(x)) return leaf('counterparty.is_new', valueComparison(s) || { op: 'eq', value: true });
   const featureLike = /sum|total|\bnumber\s+of\b|count|largest|maximum|biggest|in the \d+ minutes|before this one|before this event/.test(x);
-  const includesCurrent = /current event (?:also )?(?:counts|counting)|including this|include this|counting this|this one included/.test(x);
-  const excludesCurrent = /current event does not count|current event (?:is )?not counting|does not count the current|excluding this|not counting this/.test(x);
+  const excludesCurrent = /current event does not count|current event (?:is )?not counting|does not count the current|excluding this|not counting this|not including this/.test(x);
+  const includesCurrent = !excludesCurrent && /current event (?:also )?(?:counts|counting)|including this|include this|counting this|this one included/.test(x);
   if (!featureLike && /payee[^\n]*(?:never paid before|has not paid|have not paid)|not paid this payee|never paid this payee|never paid before|new payee|payee is new/.test(x)) {
     return { fact: 'counterparty.is_new', op: 'eq', value: true };
   }
@@ -440,8 +447,8 @@ function semanticLeaf(raw: string): any {
   const outgoingFeatureContext = /outgoing payments?/.test(x) || (outgoingList && /same account|before this|minutes?\s+before|minutes?\s+prior/.test(x));
   if (outgoingFeatureContext) {
     const w = windowOf(s);
-    const countLike = /number|count|times|payments?/.test(x) && !/sum|total|amount/.test(x);
-    const sumLike = /sum|total|combined|amount/.test(x);
+    const countLike = /\b(?:number|count|times)\b/.test(x) || (/payments?/.test(x) && !/sum|total|combined|amount/.test(x));
+    const sumLike = /sum|combined|total amount|amount/.test(x) && !/\b(?:number|count|times)\b/.test(x);
     if (sumLike && w) {
       if (includesCurrent && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
       if (!includesCurrent && [15, 30, 60, 90].includes(w)) return featureNumeric(s, `f.out_sum_${w}m`);
@@ -460,7 +467,7 @@ function semanticLeaf(raw: string): any {
     if (w === 120) return excludesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.card_max_120m');
     if (w === 30) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.card_max_30m');
   }
-  if (/card payments?/.test(x) && /small|at most 100|100 taka or less/.test(x) && windowOf(s) === 10) return includesCurrent ? unknownLeaf(s) : tailFeatureNumeric(s, 'f.small_card_10m');
+  if (/card payments?/.test(x) && /small|at most 100|no more than 100|100 taka or less/.test(x) && windowOf(s) === 10) return includesCurrent ? unknownLeaf(s) : tailFeatureNumeric(s, 'f.small_card_10m');
   if (/card payments?/.test(x)) {
     const w = windowOf(s);
     if (!includesCurrent) {
@@ -519,7 +526,8 @@ function semanticLeaf(raw: string): any {
   // Counterparty facts.
   if (/minutes?/.test(x) && /beneficiary/.test(x) && /added|adds?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
   if (/minutes? since.*beneficiary|beneficiary.*minutes?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
-  if (/first paid this payee|first_seen_days|days ago.*first paid|days since.*first paid|how many days.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
+  if (/first_seen_days|days ago.*first paid|days since.*first paid|how many days.*first paid|calendar days.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
+  if (/date[^\n]*first paid|first paid[^\n]*date|first seen|first_seen/.test(x)) return leaf('event.counterparty.first_seen', valueComparison(s));
 
   // Built-ins.
   if (/available balance|could still spend|account balance|balance/.test(x)) return leaf('account.balance', valueComparison(s));
@@ -536,7 +544,7 @@ function semanticLeaf(raw: string): any {
   if (/percent|percentage/.test(x) && /monthly/.test(x)) return leaf('txn.amount_pct_of_monthly_avg', valueComparison(s));
 
   // Event field and enum-ish comparisons.
-  if ((/event type|type of event|event is a|event is an|event is one of|event is none of|this is a|this one is a|it's a|it is a|payment is a|transaction is a/.test(x) || /\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:transfer|login|mfs cash-out|card payment|bill payment|device change|sim swap|password reset|beneficiary add|salary credit|incoming remittance|analyst verdict)\b/.test(x)) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
+  if ((/event type|type of (?:this )?event|event's type|event is an?|event is one of|event is none of|this(?: one)? is an?|it's an?|it is an?|payment is an?|transaction is an?/.test(x) || /\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:transfer|login|mfs cash-out|card payment|bill payment|device change|sim swap|password reset|beneficiary add|salary credit|incoming remittance|analyst verdict)\b/.test(x)) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
     return enumAwareLeaf(s, 'event.type');
   }
   if (/amount/.test(x) && !/average monthly|monthly outgoing/.test(x)) {
@@ -549,15 +557,15 @@ function semanticLeaf(raw: string): any {
   if (/segment/.test(x) || /customer[^.]*\b(?:is|are|was|were)\s+(?:elderly|student|salaried|business|expat family|general)\b|\b(?:elderly|student|salaried|business|expat family|general)\s+customers?/.test(x)) {
     return enumAwareLeaf(s, 'event.customer.segment');
   }
-  if (/account age|age of the account|account's age/.test(x)) return leaf('event.customer.account_age_days', valueComparison(s));
+  if (/account age|age of the account|account's age|days since (?:the )?account was opened|account was opened/.test(x)) return leaf('event.customer.account_age_days', valueComparison(s));
   if (/age band|aged|\bage\b/.test(x)) {
     return enumAwareLeaf(s, 'event.customer.age_band');
   }
   if (/last active|inactive for|dormant for|not been active|been inactive|last activity/.test(x)) return leaf('event.customer.last_active_days', valueComparison(s));
   if (/average monthly|avg_monthly/.test(x)) return leaf('event.customer.avg_monthly_out', valueComparison(s));
-  if (/memo/.test(x)) return leaf('event.memo', valueComparison(s));
-  if (/merchant category/.test(x)) return leaf('event.merchant.category', valueComparison(s));
-  if (/merchant country/.test(x)) return leaf('event.merchant.country', valueComparison(s));
+  if (/memo|free text/.test(x)) return leaf('event.memo', valueComparison(s));
+  if (/merchant(?:'s)? category|what the merchant sells/.test(x)) return leaf('event.merchant.category', valueComparison(s));
+  if (/merchant(?:'s)? country/.test(x)) return leaf('event.merchant.country', valueComparison(s));
   if (/merchant/.test(x)) return leaf('event.merchant.id', valueComparison(s));
   if (/biller category|kind of bill/.test(x)) return leaf('event.biller_category', valueComparison(s));
   if (/source country|remittance came from/.test(x)) return leaf('event.source_country', valueComparison(s));
@@ -567,9 +575,12 @@ function semanticLeaf(raw: string): any {
   }
   if (/ref_seq|reference seq|earlier seq|verdict is about/.test(x)) return leaf('event.ref_seq', valueComparison(s));
   if (/verdict/.test(x)) return enumAwareLeaf(s, 'event.verdict');
-  if (/(?:own account|customer(?:'s)? account|account id|the account)\s+(?:is|was|are|equals?|is one of|is none of|is missing)/.test(x) && !/payee|counterparty/.test(x)) {
+  if (/(?:own account|customer(?:'s)? account|account id|the account)[^\n]*(?:is|was|are|equals?|is one of|is none of|is missing)/.test(x) && !/payee|counterparty|balance|age|outgoing|minutes|before this/.test(x)) {
     return leaf('event.account_id', valueComparison(s));
   }
+  if (/beneficiary account|account saved as a payee/.test(x)) return leaf('event.beneficiary.account_id', valueComparison(s));
+  if (/beneficiary bank|saved payee(?:'s)? bank/.test(x)) return leaf('event.beneficiary.bank', valueComparison(s));
+  if (/beneficiary name|saved payee(?:'s)? name/.test(x)) return leaf('event.beneficiary.name', valueComparison(s));
   if (/payee bank|counterparty bank/.test(x)) return leaf('event.counterparty.bank', valueComparison(s));
   if (/payee name|counterparty name/.test(x)) return leaf('event.counterparty.name', valueComparison(s));
   if (/payee account|counterparty account/.test(x)) {
@@ -577,16 +588,13 @@ function semanticLeaf(raw: string): any {
     return leaf('event.counterparty.account_id', valueComparison(s));
   }
   if (/first_seen|first seen/.test(x)) return leaf('event.counterparty.first_seen', valueComparison(s));
-  if (/beneficiary account/.test(x)) return leaf('event.beneficiary.account_id', valueComparison(s));
-  if (/beneficiary bank/.test(x)) return leaf('event.beneficiary.bank', valueComparison(s));
-  if (/beneficiary name/.test(x)) return leaf('event.beneficiary.name', valueComparison(s));
-  if (/device/.test(x) && /old/.test(x)) return leaf('event.old_device_id', valueComparison(s));
-  if (/device/.test(x) && /new/.test(x)) return leaf('event.new_device_id', valueComparison(s));
+  if (/device before (?:the )?change|old device/.test(x)) return leaf('event.old_device_id', valueComparison(s));
+  if (/device after (?:the )?change|new device/.test(x)) return leaf('event.new_device_id', valueComparison(s));
   if (/device/.test(x)) {
     if (/different|number|count|minutes|before this|same device|latest|earlier/.test(x)) return null;
     return leaf('event.device_id', valueComparison(s));
   }
-  if (/geo|city|district|place/.test(x)) return leaf('event.geo', valueComparison(s));
+  if (/\b(?:geo|city|district|place)\b|where this event was made/.test(x)) return leaf('event.geo', valueComparison(s));
   if (/agent/.test(x)) {
     if (/different|number|count|minutes|before this/.test(x)) return unknownLeaf(s);
     return leaf('event.agent_id', valueComparison(s));
@@ -595,7 +603,7 @@ function semanticLeaf(raw: string): any {
     if (/payment|number|count|minutes|before this|same card|largest|maximum|biggest/.test(x)) return null;
     return leaf('event.card_id', valueComparison(s));
   }
-  if (/reset method|method/.test(x)) return leaf('event.method', valueComparison(s));
+  if (/reset method|method|how the password was reset/.test(x)) return leaf('event.method', valueComparison(s));
   if (/login|log ?in|success/.test(x) && /succeeded|success|worked|work|failed/.test(x)) {
     const cmp = valueComparison(s);
     if (cmp) return leaf('event.success', cmp);
@@ -603,7 +611,7 @@ function semanticLeaf(raw: string): any {
     if (/succeeded|worked|successful|was successful/.test(x)) return { fact: 'event.success', op: 'eq', value: true };
   }
   if (/success|login worked/.test(x)) return leaf('event.success', valueComparison(s));
-  if (/customer/.test(x) && /id/.test(x)) return leaf('event.customer.id', valueComparison(s));
+  if (/\bcustomer(?:'s)?\s+(?:id|identifier)\b/.test(x) || /the customer is\s+"/.test(x)) return leaf('event.customer.id', valueComparison(s));
 
   return null;
 }
@@ -679,11 +687,8 @@ export function compileRuleAsMissing(text: string): any {
       stop: false,
     };
   }
-  const missingComparison = /missing or null/i.test(parts.condition);
   return {
-    when: missingComparison
-      ? { fact: 'unknown.concept', op: 'is_missing', value: null }
-      : { fact: 'unknown.concept', op: 'eq', value: true },
+    when: { fact: 'unknown.concept', op: 'eq', value: true },
     then: { decision: parts.decision, reason: parts.reason, freeze: parts.freeze },
     stop: parts.stop,
   };

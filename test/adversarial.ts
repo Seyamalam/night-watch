@@ -203,6 +203,24 @@ async function enabledRuleFactsIncludeBuiltins() {
   assert(r.body.facts?.['account.balance'] === 1000, 'built-in fact reported');
 }
 
+async function clarifiedMultiMatchAndDuplicate() {
+  const rules = [
+    { id: 'R-H', priority: 1, enabled: true, text: 'If the amount is 1 Taka or more, hold it for the analysts as mule activity, and keep checking the rest.' },
+    { id: 'R-D', priority: 2, enabled: true, text: 'If the amount is 1 Taka or more, decline it as an account takeover, and keep checking the rest.' },
+    { id: 'R-A', priority: 3, enabled: true, text: 'If the amount is 1 Taka or more, approve it with no fraud reason, and keep checking the rest.' },
+  ];
+  const c = new SessionCoordinator();
+  await c.handle(start(rules, 10));
+  const event = transfer(2, 1, 100);
+  const first = await c.handle(event);
+  assert(first.body.decision === 'DECLINE', 'strictest matched decision wins');
+  assert(JSON.stringify(first.body.reason_codes) === JSON.stringify(['ACCOUNT_TAKEOVER']), 'reasons only from winning decision and NONE filtered');
+  assert(JSON.stringify(first.body.matched_rules) === JSON.stringify(['R-H', 'R-D', 'R-A']), 'matched rules stay in evaluation order');
+  const duplicate = { ...event, received_at: ts(1, 10) };
+  const repeated = await c.handle(duplicate);
+  assert(repeated.status === 200 && JSON.stringify(repeated.body) === JSON.stringify(first.body), 'duplicate may differ only in received_at');
+}
+
 async function main() {
   await ledgerConcurrency();
   await holdCapacityAndVerdict();
@@ -215,6 +233,7 @@ async function main() {
   await validationMatrix();
   await rulesUpdateAndDisabledFacts();
   await enabledRuleFactsIncludeBuiltins();
+  await clarifiedMultiMatchAndDuplicate();
   console.log('adversarial tests passed');
 }
 
