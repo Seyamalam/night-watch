@@ -1,6 +1,8 @@
+import { createGateway, generateText } from 'ai';
+
 const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
-const LANGUAGE_BRIEF = `
+export const LANGUAGE_BRIEF = `
 You compile Byte City Night Watch fraud rules from constrained spoken English into exact JSON ASTs.
 Return only valid JSON, no markdown and no explanation.
 
@@ -136,6 +138,44 @@ function aiResponseText(result: any): string {
   return JSON.stringify(result);
 }
 
+const GATEWAY_MODELS = [
+  'reflection/beam-contributor',
+  'subquadratic/subq-savant-1.4',
+  'recursive/flint-v1.1',
+];
+
+const gatewayProviders = new Map<string, any>();
+
+function gatewayProvider(apiKey: string): any {
+  let provider = gatewayProviders.get(apiKey);
+  if (!provider) {
+    provider = createGateway({ apiKey });
+    gatewayProviders.set(apiKey, provider);
+  }
+  return provider;
+}
+
+async function compileWithGateway(rule: any, apiKey: string, user: string, deadline: number): Promise<any | null> {
+  const provider = gatewayProvider(apiKey);
+  for (const modelId of GATEWAY_MODELS) {
+    if (Date.now() >= deadline) return null;
+    try {
+      const result = await withTimeout(generateText({
+        model: provider(modelId),
+        instructions: 'You are a precise compiler. Return only syntactically valid JSON.',
+        messages: [{ role: 'user', content: user }],
+        maxOutputTokens: 1536,
+      }), Math.max(1, deadline - Date.now()));
+      const parsed = extractJson(result.text);
+      const rules = validateCompiled({ rules: [parsed?.rules?.[0] || parsed] }, [rule]);
+      if (rules?.length === 1) return rules[0];
+    } catch (_) {
+      // Try the next free Gateway model.
+    }
+  }
+  return null;
+}
+
 const AI_CACHE = new Map<string, any>();
 
 function cloneJson<T>(value: T): T {
@@ -149,8 +189,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
-export async function compileRuleWithAI(rule: any, ai: any): Promise<any | null> {
-  if (!ai) return null;
+export async function compileRuleWithAI(rule: any, ai: any, gatewayApiKey?: string): Promise<any | null> {
+  if (!ai && !gatewayApiKey) return null;
   const cacheKey = rule.text;
   const cached = AI_CACHE.get(cacheKey);
   if (cached) return { id: rule.id, priority: rule.priority, enabled: rule.enabled, ...cloneJson(cached) };
@@ -160,7 +200,7 @@ Compile this one rule. Keep the id exactly. Input rule JSON:
 ${JSON.stringify(rule)}
 Return only the output JSON object.`;
   const deadline = Date.now() + 6200;
-  while (Date.now() < deadline) {
+  while (ai && Date.now() < deadline) {
     try {
       const result = await withTimeout(ai.run(MODEL, {
         messages: [
@@ -179,15 +219,24 @@ Return only the output JSON object.`;
         return rules[0];
       }
     } catch (_) {
-      // Retry once, then compilation fails.
+      // Use the remaining time for another attempt or the Gateway fallback.
+    }
+  }
+  if (gatewayApiKey) {
+    const gatewayRule = await compileWithGateway(rule, gatewayApiKey, user, deadline);
+    if (gatewayRule) {
+      const semantic = { when: gatewayRule.when, then: gatewayRule.then, stop: gatewayRule.stop };
+      if (AI_CACHE.size > 500) AI_CACHE.clear();
+      AI_CACHE.set(cacheKey, cloneJson(semantic));
+      return gatewayRule;
     }
   }
   return null;
 }
 
-export async function compileRulesetWithAI(input: any, ai: any): Promise<any | null> {
+export async function compileRulesetWithAI(input: any, ai: any, gatewayApiKey?: string): Promise<any | null> {
   if (!ai) return null;
-  const rules = await Promise.all((input.rules || []).map((rule: any) => compileRuleWithAI(rule, ai)));
+  const rules = await Promise.all((input.rules || []).map((rule: any) => compileRuleWithAI(rule, ai, gatewayApiKey)));
   if (rules.some((rule) => !rule)) return null;
   return { version: input.version, default: input.default, rules };
 }

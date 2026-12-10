@@ -7,6 +7,7 @@ import { isObject, jsonResponse } from './util';
 export interface Env {
   NIGHT_SESSION: DurableObjectNamespace<NightSessionDO>;
   AI: any;
+  AI_GATEWAY_API_KEY?: string;
 }
 
 export class NightSessionDO extends DurableObject<Env> {
@@ -14,7 +15,7 @@ export class NightSessionDO extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.coordinator = new SessionCoordinator(env.AI);
+    this.coordinator = new SessionCoordinator(env.AI, env.AI_GATEWAY_API_KEY);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -43,7 +44,7 @@ app.get('/ai-probe', async (c) => {
 
 app.post('/ai-compile-debug', async (c) => {
   const ruleset = await c.req.json();
-  const compiled = await compileRulesetWithAI(ruleset, c.env.AI);
+  const compiled = await compileRulesetWithAI(ruleset, c.env.AI, c.env.AI_GATEWAY_API_KEY);
   return c.json({ compiled }, compiled ? 200 : 422);
 });
 

@@ -239,9 +239,11 @@ const BUILTINS = new Set([
 
 export class NightState {
   ai: any;
+  gatewayApiKey?: string;
 
-  constructor(ai: any = null) {
+  constructor(ai: any = null, gatewayApiKey?: string) {
     this.ai = ai;
+    this.gatewayApiKey = gatewayApiKey;
   }
 
   started = false;
@@ -306,7 +308,7 @@ export class NightState {
       else aiJobs.push({ index, rule });
     }
     if (aiJobs.length) {
-      const aiRules = await Promise.all(aiJobs.map(({ rule }) => compileRuleWithAI(rule, this.ai)));
+      const aiRules = await Promise.all(aiJobs.map(({ rule }) => compileRuleWithAI(rule, this.ai, this.gatewayApiKey)));
       for (const [jobIndex, compiled] of aiRules.entries()) {
         if (!compiled) return null;
         rules[aiJobs[jobIndex].index] = compiled;
@@ -508,8 +510,8 @@ export class SessionCoordinator {
   state: NightState;
   advanceChain: Promise<void> = Promise.resolve();
 
-  constructor(ai: any = null) {
-    this.state = new NightState(ai);
+  constructor(ai: any = null, gatewayApiKey?: string) {
+    this.state = new NightState(ai, gatewayApiKey);
   }
   nextSeq = 1;
   results = new Map<number, any>();
