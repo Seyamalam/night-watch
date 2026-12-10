@@ -179,7 +179,7 @@ function featureNumeric(s: string, fact: string) {
 
 function sameAsHome(s: string) {
   if (/home|usual city|usual district|usual place|home geo/i.test(s)) {
-    if (/not|outside|away from|different/i.test(s)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
+    if (/not|outside|away from|different|other than/i.test(s)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
     return { fact: 'txn.geo_is_home', op: 'eq', value: true };
   }
   return null;
