@@ -110,4 +110,14 @@ assertDeep(
   { fact: 'counterparty.confirmed_fraud', op: 'eq', value: true },
   'confirmed fraudster wording'
 );
+assertDeep(
+  when('If the customer is aged 60 or more, decline it as dormant reactivation, and keep checking the rest.'),
+  { fact: 'event.customer.age_band', op: 'eq', value: '60+' },
+  'age band plain wording'
+);
+assertDeep(
+  when('If the memo is "RTGS or NPSB", decline it as mule activity, and keep checking the rest.'),
+  { fact: 'event.memo', op: 'eq', value: 'RTGS or NPSB' },
+  'quoted enum-like text stays exact'
+);
 console.log('compiler tests passed');

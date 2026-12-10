@@ -86,7 +86,7 @@ function validCondition(x: any, depth = 0): boolean {
   if (Array.isArray(x.all)) return x.all.every((c) => validCondition(c, depth + 1));
   if (Array.isArray(x.any)) return x.any.every((c) => validCondition(c, depth + 1));
   if (x.not) return validCondition(x.not, depth + 1);
-  if (typeof x.fact !== 'string' || typeof x.op !== 'string' || !('value' in x)) return false;
+  if (typeof x.fact !== 'string' || typeof x.op !== 'string' || (x.op !== 'is_missing' && !('value' in x))) return false;
   const v = x.value;
   switch (x.op) {
     case 'eq':
@@ -115,6 +115,7 @@ function normalizeCondition(x: any): any {
   if (Array.isArray(x.any)) return { ...x, any: x.any.map(normalizeCondition) };
   if (x.not) return { ...x, not: normalizeCondition(x.not) };
   const out = { ...x };
+  if (out.op === 'is_missing' && !('value' in out)) out.value = null;
   const v = out.value;
   if (out.fact === 'event.customer.age_band' && typeof v === 'string' && v.toLowerCase() === 'elderly') {
     out.fact = 'event.customer.segment';

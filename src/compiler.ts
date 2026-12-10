@@ -89,10 +89,31 @@ function maskQuoted(text: string): string {
   return out;
 }
 
+function replaceOutsideQuotes(s: string, re: RegExp, replacement: string): string {
+  let out = '';
+  let outside = '';
+  let quote = false;
+  for (const ch of s) {
+    if (ch === '"') {
+      if (quote) {
+        out += ch;
+        quote = false;
+      } else {
+        out += outside.replace(re, replacement);
+        outside = '';
+        out += ch;
+        quote = true;
+      }
+    } else if (quote) out += ch;
+    else outside += ch;
+  }
+  return out + outside.replace(re, replacement);
+}
+
 function protectEventTypeLists(s: string): string {
   const enumTerm = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?|device changes?|SIM swaps?|password resets?|beneficiary adds?|salary credits?|incoming remittances?|analyst verdicts?|rules updates?|session starts?|session ends?|BEFTN|NPSB|RTGS|INTERNAL|ELDERLY|STUDENT|SALARIED|BUSINESS|EXPAT_FAMILY|GENERAL|18-25|26-35|36-45|46-59|60\\+|ONLINE|POS|LEGIT|FRAUD)';
-  const seriesOrPair = new RegExp(`\\b(${enumTerm}(?:\\s*,\\s*${enumTerm})*(?:\\s*,)?\\s+or\\s+${enumTerm})\\b`, 'gi');
-  return s.replace(seriesOrPair, '($1)');
+  const seriesOrPair = new RegExp(`\\b(${enumTerm}(?:\\s*,\\s*${enumTerm})*(?:\\s*,)?\\s+or\\s+${enumTerm})(?![\\w+])`, 'gi');
+  return replaceOutsideQuotes(s, seriesOrPair, '($1)');
 }
 
 function stripOutcome(text: string): { condition: string; decision: string; reason: string; freeze: boolean; stop: boolean } | null {
@@ -306,6 +327,9 @@ function normalizeEnumValueForFact(fact: string, value: any): any {
 }
 
 function enumAwareLeaf(s: string, fact: string) {
+  if (fact === 'event.customer.age_band' && /aged 60 or more|age band 60\+|60\+/.test(s.toLowerCase()) && !/\(|not equal|something other|one of|none of/.test(s.toLowerCase())) {
+    return { fact, op: 'eq', value: '60+' };
+  }
   if (/not equal to|something other than/.test(s.toLowerCase())) {
     const enumValue = fact === 'event.type' ? eventTypeValue(s) : enumValueFromWords(s);
     if (enumValue !== undefined) return { fact, op: 'neq', value: enumValue };
@@ -322,8 +346,10 @@ function enumAwareLeaf(s: string, fact: string) {
   const cmp = valueComparison(s);
   if (cmp) {
     const out = { ...cmp };
-    if (Array.isArray(out.value)) out.value = out.value.map((item) => normalizeEnumValueForFact(fact, item));
-    else out.value = normalizeEnumValueForFact(fact, out.value);
+    const quoted = new Set([...s.matchAll(/"([^"]*)"/g)].map((m) => m[1]));
+    const normalizeItem = (item: any) => quoted.has(item) ? item : normalizeEnumValueForFact(fact, item);
+    if (Array.isArray(out.value)) out.value = out.value.map(normalizeItem);
+    else out.value = normalizeItem(out.value);
     return leaf(fact, out);
   }
   const value = fact === 'event.type' ? eventTypeValue(s) : enumValueFromWords(s);
@@ -586,8 +612,11 @@ export function compileRuleAsMissing(text: string): any {
       stop: false,
     };
   }
+  const missingComparison = /missing or null/i.test(parts.condition);
   return {
-    when: { fact: 'unknown.concept', op: 'eq', value: true },
+    when: missingComparison
+      ? { fact: 'unknown.concept', op: 'is_missing', value: null }
+      : { fact: 'unknown.concept', op: 'eq', value: true },
     then: { decision: parts.decision, reason: parts.reason, freeze: parts.freeze },
     stop: parts.stop,
   };
