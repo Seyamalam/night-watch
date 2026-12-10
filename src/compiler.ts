@@ -266,7 +266,8 @@ function semanticLeaf(raw: string): any {
     return { fact: 'counterparty.is_new', op: 'eq', value: false };
   }
   if (/confirmed[^\n]*fraud/.test(x)) {
-    return leaf('counterparty.confirmed_fraud', valueComparison(s) || { op: 'eq', value: true });
+    const negative = /not confirmed|never confirmed|has not confirmed|have not confirmed/.test(x);
+    return leaf('counterparty.confirmed_fraud', valueComparison(s) || { op: 'eq', value: !negative });
   }
 
   // Minutes-since features.
