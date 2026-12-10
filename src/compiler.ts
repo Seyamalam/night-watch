@@ -239,8 +239,12 @@ function leaf(fact: string, cmp: { op: string; value: any } | null) {
   return { fact, op: cmp.op, value: cmp.value };
 }
 
+function unknownLeaf(s: string) {
+  return leaf('unknown.concept', valueComparison(s) || { op: 'eq', value: true });
+}
+
 function windowOf(s: string): number | null {
-  const m = s.match(/(?:in|during|over)\s+the\s+(?:past\s+|previous\s+)?(\d+)\s+minutes?\s+(?:before|prior to|leading up to)/i);
+  const m = s.match(/(?:in|during|over)\s+(?:the\s+)?(?:past\s+|previous\s+)?(\d+)\s+minutes?\s+(?:before|prior to|leading up to)/i);
   return m ? Number(m[1]) : null;
 }
 
@@ -392,10 +396,13 @@ function semanticLeaf(raw: string): any {
     const w = windowOf(s);
     if (w === 25) return featureNumeric(s, 'f.failed_25m');
     if (w && [20, 30, 45, 60].includes(w)) return featureNumeric(s, `f.failed_logins_${w}m`);
+    return unknownLeaf(s);
   }
 
   // Outgoing payment counts and sums.
-  if (/outgoing payments?|transfers?, mfs cash-outs?, card payments? (?:or|and) bill payments?/.test(x)) {
+  const outgoingList = /transfers?, mfs cash-outs?, card payments? (?:or|and) bill payments?/.test(x);
+  const outgoingFeatureContext = /outgoing payments?/.test(x) || (outgoingList && /same account|before this|minutes?\s+before|minutes?\s+prior/.test(x));
+  if (outgoingFeatureContext) {
     const w = windowOf(s);
     const countLike = /number|count|times|payments?/.test(x) && !/sum|total|amount/.test(x);
     const sumLike = /sum|total|combined|amount/.test(x);
@@ -407,6 +414,7 @@ function semanticLeaf(raw: string): any {
       if (w === 60) return featureNumeric(s, 'f.out_cnt_60m');
       if ([10, 15, 20, 25, 30].includes(w)) return featureNumeric(s, `f.out_count_${w}m`);
     }
+    return unknownLeaf(s);
   }
 
   // Common count/max features.
@@ -472,7 +480,7 @@ function semanticLeaf(raw: string): any {
   if (/percent|percentage/.test(x) && /monthly/.test(x)) return leaf('txn.amount_pct_of_monthly_avg', valueComparison(s));
 
   // Event field and enum-ish comparisons.
-  if ((/event type|event is|this is a|this one is a|it's a|it is a|payment is a|transaction is a/.test(x) || /\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:transfer|login|mfs cash-out|card payment|bill payment|device change|sim swap|password reset|beneficiary add|salary credit|incoming remittance|analyst verdict)\b/.test(x)) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
+  if ((/event type|event is a|event is an|this is a|this one is a|it's a|it is a|payment is a|transaction is a/.test(x) || /\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:transfer|login|mfs cash-out|card payment|bill payment|device change|sim swap|password reset|beneficiary add|salary credit|incoming remittance|analyst verdict)\b/.test(x)) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
     return enumAwareLeaf(s, 'event.type');
   }
   if (/amount/.test(x) && !/average monthly|monthly outgoing/.test(x)) {
@@ -523,7 +531,10 @@ function semanticLeaf(raw: string): any {
     return leaf('event.device_id', valueComparison(s));
   }
   if (/geo|city|district|place/.test(x)) return leaf('event.geo', valueComparison(s));
-  if (/agent/.test(x)) return leaf('event.agent_id', valueComparison(s));
+  if (/agent/.test(x)) {
+    if (/different|number|count|minutes|before this/.test(x)) return unknownLeaf(s);
+    return leaf('event.agent_id', valueComparison(s));
+  }
   if (/card/.test(x)) {
     if (/payment|number|count|minutes|before this|same card|largest|maximum|biggest/.test(x)) return null;
     return leaf('event.card_id', valueComparison(s));
