@@ -48,6 +48,13 @@ Current deployment: `https://night-watch-byte-city.venue-mind.workers.dev`
 - Vercel AI SDK / AI Gateway, using only zero-cost models in a failover chain: `reflection/beam-contributor`, `subquadratic/subq-savant-1.4`, and `recursive/flint-v1.1`.
 - Cloudflare Workers AI model `@cf/meta/llama-3.3-70b-instruct-fp8-fast` as fallback compilation capacity.
 
+## Explanation assets
+
+- Silent motion reference: `docs/night-watch-motion-reference.mp4`
+- Voiceover timing sheet: `docs/motion-video-voiceover-sheet.md`
+- Concise script: `docs/demo-video-script.md`
+- Poster frame: `docs/night-watch-motion-poster.png`
+
 ## Problem documents
 
 Official problem-pack files are in `docs/problem-pack/` for the team's private reference during the round.

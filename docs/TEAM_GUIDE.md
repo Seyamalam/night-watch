@@ -189,6 +189,15 @@ A short explanation can follow this order:
 
 `docs/demo-video-script.md` has a concise spoken version for the teammate recording the final video.
 
+## Motion video reference
+
+- Silent motion reference: `docs/night-watch-motion-reference.mp4`
+- Voiceover timing sheet: `docs/motion-video-voiceover-sheet.md`
+- Poster/thumbnail frame: `docs/night-watch-motion-poster.png`
+- Generator source: `tools/generate_motion_video.py`
+
+The teammate recording the final explanation can use the motion reference as the visual layer and record their own voiceover over it.
+
 ## Freeze rules
 
 After 10:00 PM:
