@@ -25,7 +25,7 @@ function scanSplitWord(s: string, word: string): string[] {
     if (depth === 0 && s.startsWith(w, i)) {
       const rest = s.slice(i + w.length).trimStart().toLowerCase();
       // "or more" and "or less" are comparison operators, not logical OR.
-      if (word === 'or' && (rest.startsWith('more') || rest.startsWith('less'))) continue;
+      if (word === 'or' && (rest.startsWith('more') || rest.startsWith('less') || rest.startsWith('null'))) continue;
       parts.push(s.slice(start, i));
       i += w.length - 1;
       start = i + 1;
@@ -126,9 +126,9 @@ function parseList(text: string): any[] {
 function numericComparison(s: string): { op: string; value: number } | null {
   const tests: Array<[RegExp, string]> = [
     [/\bat least\s+(-?\d+)\b(?!\s*(?:minutes|minute)\s+before)/i, 'gte'],
-    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|percent|%)?\s+or more\b/i, 'gte'],
+    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|days?|percent|%)?\s+or more\b/i, 'gte'],
     [/\bno more than\s+(-?\d+)\b/i, 'lte'],
-    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|percent|%)?\s+or less\b/i, 'lte'],
+    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|days?|percent|%)?\s+or less\b/i, 'lte'],
     [/\bmore than\s+(-?\d+)\b/i, 'gt'],
     [/\bless than\s+(-?\d+)\b/i, 'lt'],
     [/\b(?:equal to|equals)\s+the number\s+(-?\d+)\b/i, 'eq'],
@@ -178,7 +178,7 @@ function featureNumeric(s: string, fact: string) {
 }
 
 function sameAsHome(s: string) {
-  if (/home|usual city|usual district/i.test(s)) {
+  if (/home|usual city|usual district|usual place|home geo/i.test(s)) {
     if (/not|outside|away from|different/i.test(s)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
     return { fact: 'txn.geo_is_home', op: 'eq', value: true };
   }
@@ -242,7 +242,7 @@ function semanticLeaf(raw: string): any {
   // Minutes-since features.
   if (/sim/.test(x) && /minutes?\s+ago|minutes?\s+since|latest sim/.test(x)) return featureNumeric(s, 'f.mins_since_sim_swap');
   if (/password reset/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_reset');
-  if (/device change|changed device/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_device_change');
+  if ((/device change|changed device/.test(x) && /minutes?\s+ago|minutes?\s+since|time since|how long since/.test(x)) || (/time since/.test(x) && /changed device|device change/.test(x))) return featureNumeric(s, 'f.mins_since_device_change');
   if (/failed[^\n]*log ?in/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x) && !/times? in/.test(x)) return featureNumeric(s, 'f.mins_since_fail');
   if (/successful(?:ly)?[^\n]*log ?in|last logged in/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_login');
   if (/outgoing payment/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x) && !/in the \d+ minutes/.test(x)) return featureNumeric(s, 'f.mins_since_out');
@@ -339,7 +339,7 @@ function semanticLeaf(raw: string): any {
     if (v) return { fact: 'event.rail', op: 'eq', value: v };
     return leaf('event.rail', valueComparison(s));
   }
-  if (/segment/.test(x) || /elderly customers?|student customers?|salaried customers?|business customers?/.test(x)) {
+  if (/segment/.test(x) || /customer[^.]*\b(?:is|are|was|were)\s+(?:elderly|student|salaried|business|expat family|general)\b|\b(?:elderly|student|salaried|business|expat family|general)\s+customers?/.test(x)) {
     const v = enumValueFromWords(s);
     if (v) return { fact: 'event.customer.segment', op: 'eq', value: v };
     return leaf('event.customer.segment', valueComparison(s));
@@ -350,7 +350,7 @@ function semanticLeaf(raw: string): any {
     return leaf('event.customer.age_band', valueComparison(s));
   }
   if (/account age/.test(x)) return leaf('event.customer.account_age_days', valueComparison(s));
-  if (/last active|inactive for|dormant for/.test(x)) return leaf('event.customer.last_active_days', valueComparison(s));
+  if (/last active|inactive for|dormant for|not been active|been inactive|last activity/.test(x)) return leaf('event.customer.last_active_days', valueComparison(s));
   if (/average monthly|avg_monthly/.test(x)) return leaf('event.customer.avg_monthly_out', valueComparison(s));
   if (/memo/.test(x)) return leaf('event.memo', valueComparison(s));
   if (/merchant category/.test(x)) return leaf('event.merchant.category', valueComparison(s));
@@ -378,6 +378,10 @@ function semanticLeaf(raw: string): any {
   if (/agent/.test(x)) return leaf('event.agent_id', valueComparison(s));
   if (/card/.test(x)) return leaf('event.card_id', valueComparison(s));
   if (/reset method|method/.test(x)) return leaf('event.method', valueComparison(s));
+  if (/login|log ?in|success/.test(x) && /succeeded|success|worked/.test(x)) {
+    if (/\bnot\b|did not|didn't|failed/.test(x)) return { fact: 'event.success', op: 'eq', value: false };
+    if (/succeeded|worked|successful|was successful/.test(x)) return { fact: 'event.success', op: 'eq', value: true };
+  }
   if (/success|login worked/.test(x)) return leaf('event.success', valueComparison(s));
   if (/customer/.test(x) && /id/.test(x)) return leaf('event.customer.id', valueComparison(s));
 
