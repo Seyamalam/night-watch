@@ -338,7 +338,10 @@ export class NightState {
       else aiJobs.push({ index, rule });
     }
     if (aiJobs.length) {
-      const aiRules = await Promise.all(aiJobs.map(({ rule }) => compileRuleWithAI(rule, this.ai, this.gatewayApiKey)));
+      const aiRules = await Promise.all(aiJobs.map(({ rule }) => Promise.race([
+        compileRuleWithAI(rule, this.ai, this.gatewayApiKey),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4600)),
+      ])));
       for (const [jobIndex, compiled] of aiRules.entries()) {
         const job = aiJobs[jobIndex];
         rules[job.index] = compiled || { id: job.rule.id, priority: job.rule.priority, enabled: job.rule.enabled, ...compileRuleAsMissing(job.rule.text) };

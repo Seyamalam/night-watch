@@ -465,6 +465,13 @@ function semanticLeaf(raw: string): any {
     return unknownLeaf(s);
   }
 
+  // New-payee transfer sums must win before generic outgoing-payment sums.
+  const newPayeeSumWording = /new payee|never paid|not paid (?:this|the) payee|first_seen is missing|first seen.*missing|null/.test(x) && /sum|total|amount/.test(x) && windowOf(s);
+  if (newPayeeSumWording) {
+    if (newPayeeSumWording === 90 && !includesCurrent) return featureNumeric(s, 'f.out_new_sum_90m');
+    return unknownLeaf(s);
+  }
+
   // Outgoing payment counts and sums.
   const outgoingList = /transfers?,\s*mfs cash-outs?,\s*card payments?\s*,?\s*(?:or|and)\s*bill payments?/.test(x);
   const outgoingFeatureContext = /outgoing payments?/.test(x) || (outgoingList && /same account|before this|minutes?\s+before|minutes?\s+prior/.test(x));
