@@ -187,6 +187,12 @@ function stripOutcome(text: string): { condition: string; decision: string; reas
 
 function parseScalar(raw: string): any {
   const x = raw.trim().replace(/[.;]+$/, '');
+  const typedNumber = x.match(/^the number\s+(-?\d+)$/i);
+  if (typedNumber) return Number(typedNumber[1]);
+  const typedString = x.match(/^the string\s+"([\s\S]*)"$/i);
+  if (typedString) return typedString[1];
+  const typedBoolean = x.match(/^the boolean\s+(true|false)$/i);
+  if (typedBoolean) return typedBoolean[1].toLowerCase() === 'true';
   if (/^true$/i.test(x)) return true;
   if (/^false$/i.test(x)) return false;
   if (/^null$/i.test(x)) return null;
@@ -395,7 +401,7 @@ function semanticLeaf(raw: string): any {
   if (!featureLike && /payee[^\n]*(?:never paid before|has not paid|have not paid)|not paid this payee|never paid this payee|never paid before|new payee|payee is new/.test(x)) {
     return { fact: 'counterparty.is_new', op: 'eq', value: true };
   }
-  if (!featureLike && /payee[^\n]*(?:has been paid|have paid|they paid)[^\n]*before/.test(x) && !/never|not paid/.test(x)) {
+  if (!featureLike && (/payee is not new|not a new payee|not the first time[^\n]*paid|(?:has|have) paid this payee before|payee[^\n]*(?:has been paid|have paid|they paid)[^\n]*before/.test(x) && !/never|not paid/.test(x))) {
     return { fact: 'counterparty.is_new', op: 'eq', value: false };
   }
   if (/confirmed[^\n]*(?:fraud|fraudster)|(?:fraud|fraudster)[^\n]*confirmed/.test(x)) {
@@ -408,8 +414,11 @@ function semanticLeaf(raw: string): any {
   if (/sim/.test(x) && (minutesSinceWording || /latest sim/.test(x))) return featureNumeric(s, 'f.mins_since_sim_swap');
   if (/password reset/.test(x) && minutesSinceWording) return featureNumeric(s, 'f.mins_since_reset');
   if ((/device change|changed device/.test(x) && (minutesSinceWording || /time since|how long since/.test(x))) || (/time since/.test(x) && /changed device|device change/.test(x))) return featureNumeric(s, 'f.mins_since_device_change');
-  if (/failed[^\n]*log ?in/.test(x) && minutesSinceWording && !/times? in/.test(x)) return featureNumeric(s, 'f.mins_since_fail');
-  if (/successful(?:ly)?[^\n]*log ?in|last logged in/.test(x) && minutesSinceWording) return featureNumeric(s, 'f.mins_since_login');
+  const loginWording = /\blog ?ins?\b|\blogged in\b/.test(x);
+  const successFalseWording = /success\s+(?:equals?|is|was)\s+false|failed(?:\s+to)?\s+log ?in|failed login/.test(x);
+  const successTrueWording = /success\s+(?:equals?|is|was)\s+true|successful(?:ly)?[^\n]*log ?in|last logged in/.test(x);
+  if (loginWording && successFalseWording && minutesSinceWording && !/times? in/.test(x)) return featureNumeric(s, 'f.mins_since_fail');
+  if (loginWording && successTrueWording && minutesSinceWording) return featureNumeric(s, 'f.mins_since_login');
   if ((/outgoing payment/.test(x) || (/latest[^\n]*(?:transfer|cash-out|card payment|bill payment)/.test(x) && /same account/.test(x))) && minutesSinceWording && !/in the \d+ minutes/.test(x)) return featureNumeric(s, 'f.mins_since_out');
 
   // Device-specific failed logins must win over customer failed-login features.
@@ -471,7 +480,13 @@ function semanticLeaf(raw: string): any {
     }
   }
   if (/largest|maximum|biggest/.test(x) && /transfer/.test(x) && !/cash-out|card payment|bill payment/.test(x) && windowOf(s) === 60) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.tr_max_60m');
+  if (/largest|maximum|biggest/.test(x) && /transfer/.test(x) && !/cash-out|card payment|bill payment/.test(x) && windowOf(s)) return unknownLeaf(s);
   if (/new payee|never paid|not paid this payee|first_seen is missing|first seen.*missing|null/.test(x) && /sum|total/.test(x) && windowOf(s) === 90) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.out_new_sum_90m');
+  if (/new payee|never paid|not paid this payee|first_seen is missing|first seen.*missing|null/.test(x) && /sum|total/.test(x) && windowOf(s)) return unknownLeaf(s);
+  if (/risk score|risk rating|risk level|fraud score/.test(x)) return unknownLeaf(s);
+  if (/card payments?/.test(x) && windowOf(s) && /number|count|times|largest|maximum|biggest|small|amount/.test(x)) return unknownLeaf(s);
+  if (/cash-outs?/.test(x) && !/transfer|device/.test(x) && windowOf(s) && /number|count|times|largest|maximum|biggest|different|agent/.test(x)) return unknownLeaf(s);
+  if (/bill payments?/.test(x) && windowOf(s) && /number|count|times/.test(x)) return unknownLeaf(s);
 
   // Distinct sender/payer/device features.
   const w = windowOf(s);
@@ -482,11 +497,16 @@ function semanticLeaf(raw: string): any {
       if (/current event (?:also )?(?:counts|counting)|including this|include this|counting this/.test(x)) return featureNumeric(s, 'f.senders_to_cp_60m');
       return featureNumeric(s, 'f.payers_60m');
     }
+    if (w) return unknownLeaf(s);
   }
   if (/different people|different customers|different values of(?: the)? customers?/.test(x) && /device/.test(x) && w === 60) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.dev_people_60m');
   if (/different devices|different values of(?: the)? devices?/.test(x) && w === 60) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.devices_60m');
   if (/same device/.test(x) && /at least 10000|10000 taka or more/.test(x) && w === 60 && /transfer|cash-out/.test(x)) return includesCurrent ? unknownLeaf(s) : tailFeatureNumeric(s, 'f.dev_big_60m');
   if (/amount/.test(x) && /same customer/.test(x) && w === 60 && /sum|total/.test(x)) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.cust_amt_60m');
+  if (/different people|different customers|different values of(?: the)? customers?/.test(x) && /device/.test(x) && w) return unknownLeaf(s);
+  if (/different devices|different values of(?: the)? devices?/.test(x) && w) return unknownLeaf(s);
+  if (/same device/.test(x) && /at least 10000|10000 taka or more/.test(x) && w && /transfer|cash-out/.test(x)) return unknownLeaf(s);
+  if (/amount/.test(x) && /same customer/.test(x) && w && /sum|total/.test(x)) return unknownLeaf(s);
 
   // Latest string facts.
   if (/latest|last|most recent/.test(x)) {
@@ -504,6 +524,10 @@ function semanticLeaf(raw: string): any {
   // Built-ins.
   if (/available balance|could still spend|account balance|balance/.test(x)) return leaf('account.balance', valueComparison(s));
   if (/hour.*dhaka|dhaka.*hour|hour of|clock.*hour/.test(x)) return leaf('txn.hour', valueComparison(s));
+  const homeFieldWording = /customer(?:'s)?\s+(?:home geo|usual city|usual district|usual place)|(?:home geo|usual city|usual district|usual place)\s+of\s+(?:the\s+)?customer/.test(x);
+  if (homeFieldWording && (/missing or null|one of|none of|not equal|something other|"/.test(x))) {
+    return leaf('event.customer.home_geo', valueComparison(s));
+  }
   if (/^(?:the\s+)?(?:customer(?:'s)?|their)\s+(?:home geo|usual city|usual district|usual place)\b/.test(x) || /^(?:the\s+)?(?:home geo|usual city|usual district|usual place)\s+(?:is|was|are|equals?)/.test(x)) {
     return leaf('event.customer.home_geo', valueComparison(s));
   }
@@ -512,7 +536,7 @@ function semanticLeaf(raw: string): any {
   if (/percent|percentage/.test(x) && /monthly/.test(x)) return leaf('txn.amount_pct_of_monthly_avg', valueComparison(s));
 
   // Event field and enum-ish comparisons.
-  if ((/event type|event is a|event is an|this is a|this one is a|it's a|it is a|payment is a|transaction is a/.test(x) || /\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:transfer|login|mfs cash-out|card payment|bill payment|device change|sim swap|password reset|beneficiary add|salary credit|incoming remittance|analyst verdict)\b/.test(x)) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
+  if ((/event type|type of event|event is a|event is an|event is one of|event is none of|this is a|this one is a|it's a|it is a|payment is a|transaction is a/.test(x) || /\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:transfer|login|mfs cash-out|card payment|bill payment|device change|sim swap|password reset|beneficiary add|salary credit|incoming remittance|analyst verdict)\b/.test(x)) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
     return enumAwareLeaf(s, 'event.type');
   }
   if (/amount/.test(x) && !/average monthly|monthly outgoing/.test(x)) {
