@@ -86,6 +86,13 @@ function validateCounterparty(cp: any): string | null {
   return null;
 }
 
+function customerProfile(customer: any): any {
+  if (!isObject(customer)) return customer;
+  const out: any = {};
+  for (const key of CUSTOMER_FIELDS) out[key] = customer[key];
+  return out;
+}
+
 function validateConfig(config: any): string | null {
   if (!isObject(config)) return 'INVALID_FIELD';
   if (missing(config, ['night_start', 'night_end', 'hold_capacity_per_hour', 'gap_timeout_ms', 'accounts', 'rules'])) return 'MISSING_FIELD';
@@ -575,6 +582,11 @@ export class SessionCoordinator {
       return err(400, 'INVALID_FIELD');
     }
     if (known.some((x) => x.type === 'SESSION_END' && x.seq < seq)) return err(400, 'INVALID_FIELD');
+    if (event.customer?.id) {
+      const profile = customerProfile(event.customer);
+      const conflicting = known.some((x) => x.customer?.id === event.customer.id && !deepEqual(customerProfile(x.customer), profile));
+      if (conflicting) return err(400, 'INVALID_FIELD');
+    }
 
     const item: PendingItem = { payload: event, waiters: [] };
     this.pending.set(seq, item);
