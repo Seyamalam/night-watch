@@ -4,6 +4,7 @@ const customer = {
   id: 'C-1', segment: 'SALARIED', age_band: '26-35', account_age_days: 100,
   last_active_days: 1, avg_monthly_out: 10000, home_geo: 'Dhaka'
 };
+const customer2 = { ...customer, id: 'C-2' };
 
 function ts(minute: number) {
   return `2026-12-10T23:${String(minute).padStart(2, '0')}:00+06:00`;
@@ -101,6 +102,36 @@ async function validation() {
   assert((await c.handle(badAmount)).body.error === 'INVALID_FIELD', 'non-positive amount validation');
 }
 
+async function internalLegitCapture() {
+  const rules = [{ id: 'R-H', priority: 1, enabled: true, text: 'If the amount is 1 Taka or more, hold it for the analysts as mule activity, and keep checking the rest.' }];
+  const c = new SessionCoordinator();
+  await c.handle(start(rules));
+  const held = await c.handle(transfer(2, 1, 200, 'INTERNAL'));
+  assert(held.body.decision === 'HOLD' && held.body.balance_after === 800, 'internal hold reserves sender only');
+  const salaryBefore = await c.handle({
+    session_id: 'T', seq: 3, type: 'SALARY_CREDIT', ts: ts(2), received_at: ts(2), customer: customer2,
+    account_id: 'A-2', amount: 10, source: 'EMPLOYER'
+  });
+  assert(salaryBefore.body.balance_after === 1010, 'held internal transfer does not credit receiver yet');
+  await c.handle(verdict(4, 3, 2, 'LEGIT'));
+  const salaryAfter = await c.handle({
+    session_id: 'T', seq: 5, type: 'SALARY_CREDIT', ts: ts(4), received_at: ts(4), customer: customer2,
+    account_id: 'A-2', amount: 10, source: 'EMPLOYER'
+  });
+  assert(salaryAfter.body.balance_after === 1220, 'legit verdict captures internal receiver credit');
+}
+
+async function confirmedFraudPayee() {
+  const rules = [{ id: 'R-CF', priority: 1, enabled: true, text: 'When the bank analysts have confirmed this payee as a fraudster, decline it as mule activity, and keep checking the rest.' }];
+  const c = new SessionCoordinator();
+  await c.handle(start(rules));
+  const first = await c.handle(transfer(2, 1, 100));
+  assert(first.body.decision === 'APPROVE', 'payee is not confirmed fraud initially');
+  await c.handle(verdict(3, 2, 2, 'FRAUD'));
+  const second = await c.handle(transfer(4, 3, 100));
+  assert(second.body.decision === 'DECLINE' && second.body.matched_rules[0] === 'R-CF', 'fraud verdict marks future transfers to payee');
+}
+
 async function validationMatrix() {
   async function expectError(mutate: (event: any) => any, code: string, label: string) {
     const c = new SessionCoordinator();
@@ -134,6 +165,8 @@ async function main() {
   await freezePipeline();
   await internalTransfer();
   await duplicateAndMismatch();
+  await internalLegitCapture();
+  await confirmedFraudPayee();
   await validation();
   await validationMatrix();
   console.log('adversarial tests passed');
