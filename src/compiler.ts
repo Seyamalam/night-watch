@@ -1,9 +1,30 @@
+function normalizeWhitespaceOutsideQuotes(text: string): string {
+  let out = '';
+  let quote = false;
+  let pendingSpace = false;
+  for (const ch of text) {
+    if (ch === '"') {
+      if (pendingSpace && out && !quote) out += ' ';
+      pendingSpace = false;
+      quote = !quote;
+      out += ch;
+    } else if (quote) {
+      out += ch;
+    } else if (/\s/.test(ch)) {
+      pendingSpace = true;
+    } else {
+      if (pendingSpace && out) out += ' ';
+      pendingSpace = false;
+      out += ch;
+    }
+  }
+  return out.trim();
+}
+
 function cleanText(text: string): string {
-  return text
+  return normalizeWhitespaceOutsideQuotes(text
     .replace(/[’‘]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/[“”]/g, '"'));
 }
 
 function stripWrapping(s: string): string {
