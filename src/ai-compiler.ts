@@ -97,10 +97,10 @@ function normalizeCondition(x: any): any {
     out.fact = 'event.customer.segment';
     out.value = 'ELDERLY';
   }
-  if (out.fact === 'event.customer.segment' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\\s+/g, '_');
+  if (out.fact === 'event.customer.segment' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\s+/g, '_');
   if (out.fact === 'event.rail' && typeof out.value === 'string') out.value = out.value.toUpperCase();
   if (out.fact === 'event.entry_mode' && typeof out.value === 'string') out.value = out.value.toUpperCase();
-  if (out.fact === 'event.type' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\\s+|-/g, '_');
+  if (out.fact === 'event.type' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\s+|-/g, '_');
   return out;
 }
 
