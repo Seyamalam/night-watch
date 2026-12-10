@@ -1,3 +1,4 @@
+import { compileRulesetWithAI } from './ai-compiler';
 import { compileRuleset } from './compiler';
 import { collectFacts, computeFact, MONEY_IN_TYPES, MONEY_OUT_TYPES } from './features';
 import { ackBody, deepEqual, isObject } from './util';
@@ -218,6 +219,12 @@ const BUILTINS = new Set([
 ]);
 
 export class NightState {
+  ai: any;
+
+  constructor(ai: any = null) {
+    this.ai = ai;
+  }
+
   started = false;
   config: any = null;
   accounts = new Map<string, any>();
@@ -271,14 +278,18 @@ export class NightState {
     if (a) a.reserved -= amount;
   }
 
-  process(event: any): { status: number; body: any } {
+  async compile(input: any) {
+    return compileRuleset(input) || await compileRulesetWithAI(input, this.ai);
+  }
+
+  async process(event: any): Promise<{ status: number; body: any }> {
     let result: { status: number; body: any };
     switch (event.type) {
       case 'SESSION_START':
-        result = this.processSessionStart(event);
+        result = await this.processSessionStart(event);
         break;
       case 'RULES_UPDATE':
-        result = this.processRulesUpdate(event);
+        result = await this.processRulesUpdate(event);
         break;
       case 'ANALYST_VERDICT':
         this.processVerdict(event);
@@ -308,9 +319,9 @@ export class NightState {
     return result;
   }
 
-  processSessionStart(event: any) {
+  async processSessionStart(event: any) {
     this.initialize(event.config);
-    const compiled = compileRuleset(event.config.rules);
+    const compiled = await this.compile(event.config.rules);
     if (!compiled) {
       this.ruleset = { default: event.config.rules.default, rules: [] };
       return err(422, 'COMPILATION_FAILED');
@@ -319,8 +330,8 @@ export class NightState {
     return { status: 200, body: ackBody() };
   }
 
-  processRulesUpdate(event: any) {
-    const compiled = compileRuleset(event.rules);
+  async processRulesUpdate(event: any) {
+    const compiled = await this.compile(event.rules);
     if (!compiled) return err(422, 'COMPILATION_FAILED');
     this.ruleset = compiled;
     return { status: 200, body: ackBody() };
@@ -461,7 +472,12 @@ interface PendingItem {
 }
 
 export class SessionCoordinator {
-  state = new NightState();
+  state: NightState;
+  advanceChain: Promise<void> = Promise.resolve();
+
+  constructor(ai: any = null) {
+    this.state = new NightState(ai);
+  }
   nextSeq = 1;
   results = new Map<number, any>();
   pending = new Map<number, PendingItem>();
@@ -495,16 +511,21 @@ export class SessionCoordinator {
     const item: PendingItem = { payload: event, waiters: [] };
     this.pending.set(seq, item);
     const promise = new Promise<any>((resolve) => item.waiters.push(resolve));
-    this.advance();
+    void this.scheduleAdvance();
     return promise;
   }
 
-  advance() {
+  scheduleAdvance(): Promise<void> {
+    this.advanceChain = this.advanceChain.catch(() => undefined).then(() => this.advanceLoop());
+    return this.advanceChain;
+  }
+
+  async advanceLoop() {
     while (true) {
       const item = this.pending.get(this.nextSeq);
       if (item) {
         this.pending.delete(this.nextSeq);
-        const result = this.state.process(item.payload);
+        const result = await this.state.process(item.payload);
         const stored = { payload: item.payload, status: result.status, body: result.body };
         this.results.set(this.nextSeq, stored);
         for (const resolve of item.waiters) resolve({ status: result.status, body: result.body });
@@ -523,7 +544,7 @@ export class SessionCoordinator {
       if (this.gapStartedAt === null) {
         this.gapStartedAt = Date.now();
         if (this.gapTimer) clearTimeout(this.gapTimer);
-        this.gapTimer = setTimeout(() => this.advance(), gapMs + 5);
+        this.gapTimer = setTimeout(() => void this.scheduleAdvance(), gapMs + 5);
         break;
       }
 

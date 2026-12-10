@@ -1,0 +1,162 @@
+const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+
+const LANGUAGE_BRIEF = `
+You compile Byte City Night Watch fraud rules from constrained spoken English into exact JSON ASTs.
+Return only valid JSON, no markdown and no explanation.
+
+Output shape:
+{"rules":[{"id":"same id","when":condition,"then":{"decision":"APPROVE|HOLD|DECLINE","reason":"ACCOUNT_TAKEOVER|MULE_ACTIVITY|SOCIAL_ENGINEERING_SCAM|CARD_TESTING|DORMANT_REACTIVATION|NONE","freeze":boolean},"stop":boolean}]}
+
+Condition shape: {"fact":"keyword","op":"eq|neq|gt|gte|lt|lte|in|not_in|contains_any|is_missing","value":value} or {"all":[condition...]} or {"any":[condition...]} or {"not":condition}.
+Empty all is true; empty any is false. Missing/null facts make every operator false except is_missing. Types are strict.
+
+Outcome wording: approve it, hold it for the analysts, decline it. Reasons: account takeover, mule activity, social engineering scam, card testing, dormant reactivation, no fraud reason. "freeze the account" means freeze true. "don't check any further rules" means stop true; "keep checking the rest" means stop false. Outcome may appear before or after the condition.
+
+Event type keywords: LOGIN, DEVICE_CHANGE, SIM_SWAP, PASSWORD_RESET, BENEFICIARY_ADD, TRANSFER, MFS_CASHOUT, CARD_TXN, BILL_PAY, SALARY_CREDIT, REMITTANCE_IN, ANALYST_VERDICT.
+
+Event fact keywords: event.type, event.amount, event.account_id, event.customer.id, event.customer.segment, event.customer.age_band, event.customer.account_age_days, event.customer.last_active_days, event.customer.avg_monthly_out, event.customer.home_geo, event.geo, event.device_id, event.rail, event.memo, event.counterparty.account_id, event.counterparty.bank, event.counterparty.name, event.counterparty.first_seen, event.agent_id, event.card_id, event.merchant.id, event.merchant.category, event.merchant.country, event.entry_mode, event.biller_category, event.source, event.source_country, event.success, event.old_device_id, event.new_device_id, event.method, event.beneficiary.account_id, event.beneficiary.bank, event.beneficiary.name, event.ref_seq, event.verdict.
+
+Built-in fact keywords: account.balance, txn.hour, txn.geo_is_home, txn.amount_pct_of_monthly_avg, counterparty.is_new, counterparty.first_seen_days, counterparty.confirmed_fraud, counterparty.mins_since_beneficiary_add.
+
+Feature keywords and meanings:
+f.agents_90m distinct agents among MFS cash-outs same account in 90m, current counts.
+f.bills_20m bill payments same account in 20m.
+f.card_30m card payments same card in 30m.
+f.card_cnt_5m card payments same card in 5m.
+f.card_count_10m card payments same card in 10m.
+f.card_max_120m largest card payment amount same card in 120m, current counts.
+f.card_max_30m largest card payment amount same card in 30m.
+f.card_txn_15m card payments same card in 15m.
+f.cash_count_60m MFS cash-outs same customer in 60m.
+f.cash_max_45m largest MFS cash-out amount same account in 45m.
+f.cashouts_10m MFS cash-outs same account in 10m.
+f.cp_senders_30m distinct sender accounts among transfers to same payee in 30m, current counts.
+f.cust_amt_60m sum of amounts of transfers/logins same customer in 60m.
+f.dev_big_60m transfers/MFS cash-outs amount at least 10000 same device in 60m.
+f.dev_fail_30m failed logins same device in 30m.
+f.dev_people_60m distinct customers among logins/transfers same device in 60m.
+f.devices_60m distinct devices among logins same customer in 60m.
+f.failed_25m failed logins same customer in 25m.
+f.failed_logins_Nm failed logins same customer in N minutes; N only 20,30,45,60.
+f.last_memo memo of latest earlier transfer same account.
+f.last_out_memo memo of latest earlier transfer/MFS cash-out same account.
+f.last_reset_method method of latest earlier password reset same customer.
+f.mins_since_device_change minutes since latest device change same customer.
+f.mins_since_fail minutes since latest failed login same customer.
+f.mins_since_login minutes since latest successful login same customer.
+f.mins_since_out minutes since latest transfer/MFS cash-out/card payment/bill payment same account.
+f.mins_since_reset minutes since latest password reset same customer.
+f.mins_since_sim_swap minutes since latest SIM swap same customer.
+f.new_device new_device_id of latest device change same customer.
+f.out_cnt_60m outgoing payments (transfers, MFS cash-outs, card payments or bill payments) same account in 60m.
+f.out_count_Nm outgoing payments same account in N minutes; N only 10,15,20,25,30.
+f.out_new_sum_90m sum of transfer amounts same account to first_seen-null payees in 90m.
+f.out_sum_30m_inc sum of outgoing payment amounts same account in 30m, current counts.
+f.out_sum_Nm sum of outgoing payment amounts same account in N minutes; N only 15,30,60,90.
+f.payers_60m distinct sender accounts among transfers to same payee in 60m.
+f.senders_15m distinct sender accounts among transfers to same payee in 15m, current counts.
+f.senders_to_cp_60m distinct sender accounts among transfers to same payee in 60m, current counts.
+f.small_card_10m card payments amount at most 100 same card in 10m.
+f.tr_max_60m largest transfer amount same account in 60m.
+
+Enum values are always exact uppercase literals. In particular, "elderly customer" means event.customer.segment eq "ELDERLY" (never age_band and never lowercase). Age bands only use "18-25", "26-35", "36-45", "46-59", "60+".
+
+Wording conventions: numbers are digits and exact. "X or more"/"at least X"=gte; "X or less"/"no more than X"=lte; "more than X"=gt; "less than X"=lt. "is not equal to"/"something other than"=neq. "is missing or null"=is_missing. "is one of"=in, "is none of"=not_in, "contains any of these, ignoring case"=contains_any. Quoted open text keeps exact case/spacing. Plain enum words map exactly: RTGS/NPSB/BEFTN/INTERNAL, customer segments, age bands, ONLINE/POS, event types. Never infer extra conditions. If the text mentions a fact the keyword table does not define, use fact "unknown.concept" so it evaluates as missing.
+
+Example input text:
+"If the customer's SIM was swapped 60 minutes ago or less, and it's a transfer to a payee they have never paid before, and on top of both of those either the amount is 50000 Taka or more or the account has already sent 1 or more outgoing payments (transfers, MFS cash-outs, card payments or bill payments) in the 10 minutes before this one, then decline it as an account takeover, freeze the account, and don't check any further rules."
+Correct when:
+{"all":[{"fact":"f.mins_since_sim_swap","op":"lte","value":60},{"fact":"counterparty.is_new","op":"eq","value":true},{"any":[{"fact":"event.amount","op":"gte","value":50000},{"fact":"f.out_count_10m","op":"gte","value":1}]}]}
+`;
+
+function extractJson(text: string): any {
+  const cleaned = text.trim().replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+  try { return JSON.parse(cleaned); } catch (_) {}
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1));
+  throw new Error('No JSON object in model response');
+}
+
+function validCondition(x: any): boolean {
+  if (!x || typeof x !== 'object') return false;
+  if (Array.isArray(x.all)) return x.all.every(validCondition);
+  if (Array.isArray(x.any)) return x.any.every(validCondition);
+  if (x.not) return validCondition(x.not);
+  return typeof x.fact === 'string' && typeof x.op === 'string' && ['eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'].includes(x.op) && 'value' in x;
+}
+
+function normalizeCondition(x: any): any {
+  if (!x || typeof x !== 'object') return x;
+  if (Array.isArray(x.all)) return { ...x, all: x.all.map(normalizeCondition) };
+  if (Array.isArray(x.any)) return { ...x, any: x.any.map(normalizeCondition) };
+  if (x.not) return { ...x, not: normalizeCondition(x.not) };
+  const out = { ...x };
+  const v = out.value;
+  if (out.fact === 'event.customer.age_band' && typeof v === 'string' && v.toLowerCase() === 'elderly') {
+    out.fact = 'event.customer.segment';
+    out.value = 'ELDERLY';
+  }
+  if (out.fact === 'event.customer.segment' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\\s+/g, '_');
+  if (out.fact === 'event.rail' && typeof out.value === 'string') out.value = out.value.toUpperCase();
+  if (out.fact === 'event.entry_mode' && typeof out.value === 'string') out.value = out.value.toUpperCase();
+  if (out.fact === 'event.type' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\\s+|-/g, '_');
+  return out;
+}
+
+function validateCompiled(output: any, inputRules: any[]): any | null {
+  if (!output || !Array.isArray(output.rules)) return null;
+  const byId = new Map(output.rules.map((r: any) => [r.id, r]));
+  const rules = [];
+  for (const source of inputRules) {
+    const r: any = byId.get(source.id);
+    if (!r || !validCondition(r.when)) return null;
+    if (!r.then || !['APPROVE','HOLD','DECLINE'].includes(r.then.decision)) return null;
+    if (!['ACCOUNT_TAKEOVER','MULE_ACTIVITY','SOCIAL_ENGINEERING_SCAM','CARD_TESTING','DORMANT_REACTIVATION','NONE'].includes(r.then.reason)) return null;
+    rules.push({
+      id: source.id,
+      priority: source.priority,
+      enabled: source.enabled,
+      when: normalizeCondition(r.when),
+      then: {
+        decision: r.then.decision,
+        reason: r.then.reason,
+        freeze: r.then.freeze === true,
+      },
+      stop: r.stop === true,
+    });
+  }
+  return rules;
+}
+
+function aiResponseText(result: any): string {
+  if (typeof result?.response === 'string') return result.response;
+  const content = result?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  return JSON.stringify(result);
+}
+
+export async function compileRulesetWithAI(input: any, ai: any): Promise<any | null> {
+  if (!ai) return null;
+  const user = `${LANGUAGE_BRIEF}\nCompile every rule in this ruleset. Keep ids exactly. Input ruleset JSON:\n${JSON.stringify(input)}\nReturn only the output JSON object.`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const result = await ai.run(MODEL, {
+        messages: [
+          { role: 'system', content: 'You are a precise compiler. Return only syntactically valid JSON.' },
+          { role: 'user', content: user },
+        ],
+        temperature: 0,
+        max_tokens: 4096,
+      });
+      const parsed = extractJson(aiResponseText(result));
+      const rules = validateCompiled(parsed, input.rules || []);
+      if (rules) {
+        return { version: input.version, default: input.default, rules };
+      }
+    } catch (_) {
+      // Retry once, then compilation fails.
+    }
+  }
+  return null;
+}

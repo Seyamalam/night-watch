@@ -1,13 +1,20 @@
 import { DurableObject } from 'cloudflare:workers';
+import { compileRulesetWithAI } from './ai-compiler';
 import { SessionCoordinator } from './engine';
 import { isObject, jsonResponse } from './util';
 
 export interface Env {
   NIGHT_SESSION: DurableObjectNamespace<NightSessionDO>;
+  AI: any;
 }
 
 export class NightSessionDO extends DurableObject<Env> {
-  coordinator = new SessionCoordinator();
+  coordinator: SessionCoordinator;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.coordinator = new SessionCoordinator(env.AI);
+  }
 
   async fetch(request: Request): Promise<Response> {
     const event = await request.json();
@@ -22,6 +29,25 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/health') {
       return jsonResponse({ status: 'ok' }, 200);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/ai-probe') {
+      try {
+        const model = url.searchParams.get('model') || '@cf/meta/llama-4-scout-17b-16e-instruct';
+        const result = await env.AI.run(model, {
+          messages: [{ role: 'user', content: 'Return only the JSON object {"ok":true}' }],
+          max_tokens: 80,
+        });
+        return jsonResponse({ ok: true, result }, 200);
+      } catch (error: any) {
+        return jsonResponse({ ok: false, error: String(error?.message || error) }, 500);
+      }
+    }
+
+    if (request.method === 'POST' && url.pathname === '/ai-compile-debug') {
+      const ruleset = await request.json();
+      const compiled = await compileRulesetWithAI(ruleset, env.AI);
+      return jsonResponse({ compiled }, compiled ? 200 : 422);
     }
 
     if (request.method === 'POST' && url.pathname === '/decide') {
