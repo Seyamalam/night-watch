@@ -264,6 +264,7 @@ export class NightState {
   }
 
   started = false;
+  ended = false;
   config: any = null;
   accounts = new Map<string, any>();
   history: any[] = [];
@@ -356,6 +357,7 @@ export class NightState {
         result = { status: 200, body: this.processMoney(event) };
         break;
       default:
+        if (event.type === 'SESSION_END') this.ended = true;
         result = { status: 200, body: ackBody() };
         break;
     }
@@ -518,6 +520,18 @@ export class NightState {
   }
 }
 
+function validateSequencedEvent(event: any, state: NightState): any | null {
+  const previous = state.history[state.history.length - 1];
+  if (previous && Date.parse(event.ts) <= Date.parse(previous.ts)) return err(400, 'INVALID_FIELD');
+  if (state.ended) return err(400, 'INVALID_FIELD');
+  if (event.customer?.id) {
+    const profile = customerProfile(event.customer);
+    const conflict = state.history.some((x: any) => x.customer?.id === event.customer.id && !deepEqual(customerProfile(x.customer), profile));
+    if (conflict) return err(400, 'INVALID_FIELD');
+  }
+  return null;
+}
+
 interface PendingItem {
   payload: any;
   waiters: Array<(value: any) => void>;
@@ -581,22 +595,6 @@ export class SessionCoordinator {
     if (seq === null) return err(400, 'INVALID_FIELD');
     if (seq < this.nextSeq || this.givenUp.has(seq)) return err(409, 'STALE_SEQ');
 
-    const known = [
-      ...[...this.state.processed.values()].map((x: any) => x.payload),
-      ...[...this.pending.values()].map((x) => x.payload),
-    ];
-    const lower = known.filter((x) => x.seq < seq).sort((a, b) => b.seq - a.seq)[0];
-    const upper = known.filter((x) => x.seq > seq).sort((a, b) => a.seq - b.seq)[0];
-    if ((lower && Date.parse(event.ts) <= Date.parse(lower.ts)) || (upper && Date.parse(event.ts) >= Date.parse(upper.ts))) {
-      return err(400, 'INVALID_FIELD');
-    }
-    if (known.some((x) => x.type === 'SESSION_END' && x.seq < seq)) return err(400, 'INVALID_FIELD');
-    if (event.customer?.id) {
-      const profile = customerProfile(event.customer);
-      const conflicting = known.some((x) => x.customer?.id === event.customer.id && !deepEqual(customerProfile(x.customer), profile));
-      if (conflicting) return err(400, 'INVALID_FIELD');
-    }
-
     const item: PendingItem = { payload: event, waiters: [] };
     this.pending.set(seq, item);
     const promise = new Promise<any>((resolve) => item.waiters.push(resolve));
@@ -614,6 +612,11 @@ export class SessionCoordinator {
       const item = this.pending.get(this.nextSeq);
       if (item) {
         this.pending.delete(this.nextSeq);
+        const sequencedValidation = validateSequencedEvent(item.payload, this.state);
+        if (sequencedValidation) {
+          for (const resolve of item.waiters) resolve({ status: sequencedValidation.status, body: sequencedValidation.body });
+          continue;
+        }
         const result = await this.state.process(item.payload);
         const stored = { payload: item.payload, status: result.status, body: result.body };
         this.results.set(this.nextSeq, stored);

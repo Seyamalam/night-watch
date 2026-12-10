@@ -12,6 +12,7 @@ function snapshotCoordinator(coordinator: SessionCoordinator) {
     givenUp: [...coordinator.givenUp],
     state: {
       started: state.started,
+      ended: state.ended,
       config: state.config,
       accounts: [...state.accounts.entries()],
       openHolds: [...state.openHolds.entries()],
@@ -30,6 +31,7 @@ function restoreCoordinator(coordinator: SessionCoordinator, snapshot: any) {
   coordinator.givenUp = new Set(snapshot.givenUp || []);
   const state: any = coordinator.state;
   state.started = snapshot.state.started;
+  state.ended = snapshot.state.ended || false;
   state.config = snapshot.state.config;
   state.accounts = new Map(snapshot.state.accounts || []);
   state.openHolds = new Map(snapshot.state.openHolds || []);
