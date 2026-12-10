@@ -187,7 +187,7 @@ function validateEvent(event: any, state: NightState): any | null {
       break;
     }
     case 'ANALYST_VERDICT':
-      if (!int(event.ref_seq) || event.ref_seq <= 0 || event.ref_seq >= event.seq || !VERDICTS.has(event.verdict)) return err(400, 'INVALID_FIELD');
+      if (!int(event.ref_seq) || event.ref_seq <= 0 || !VERDICTS.has(event.verdict)) return err(400, 'INVALID_FIELD');
       break;
     case 'RULES_UPDATE':
       if (!isObject(event.rules)) return err(400, 'INVALID_FIELD');
@@ -239,7 +239,7 @@ function evalCondition(cond: any, event: any, state: NightState): boolean {
       if (missing) return false;
       return compareStrictEqual(value, expected);
     case 'neq':
-      if (missing) return false;
+      if (missing || expected === null || typeof value !== typeof expected || typeof value === 'object') return false;
       return !compareStrictEqual(value, expected);
     case 'gt': return typeof value === 'number' && typeof expected === 'number' && value > expected;
     case 'gte': return typeof value === 'number' && typeof expected === 'number' && value >= expected;
@@ -553,6 +553,9 @@ function validateSequencedEvent(event: any, state: NightState): any | null {
 
 function sameDeliveredPayload(a: any, b: any): boolean {
   if (!isObject(a) || !isObject(b)) return deepEqual(a, b);
+  const aHasReceivedAt = Object.prototype.hasOwnProperty.call(a, 'received_at');
+  const bHasReceivedAt = Object.prototype.hasOwnProperty.call(b, 'received_at');
+  if (aHasReceivedAt !== bHasReceivedAt || typeof a.received_at !== typeof b.received_at) return false;
   const aa = { ...a };
   const bb = { ...b };
   delete aa.received_at;
@@ -576,6 +579,7 @@ export class SessionCoordinator {
   results = new Map<number, any>();
   pending = new Map<number, PendingItem>();
   givenUp = new Set<number>();
+  inFlight: { seq: number; item: PendingItem } | null = null;
   gapTimer: any = null;
   gapEpoch = 0;
   gapExpiredFor: number | null = null;
@@ -611,6 +615,10 @@ export class SessionCoordinator {
       if (prior) {
         if (!sameDeliveredPayload(prior.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
         return { status: prior.status, body: prior.body };
+      }
+      if (this.inFlight?.seq === seq) {
+        if (!sameDeliveredPayload(this.inFlight.item.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
+        return new Promise((resolve) => this.inFlight!.item.waiters.push(resolve));
       }
       const existingPending = this.pending.get(seq);
       if (existingPending) {
@@ -659,12 +667,19 @@ export class SessionCoordinator {
           for (const resolve of item.waiters) resolve({ status: sequencedValidation.status, body: sequencedValidation.body });
           continue;
         }
-        const result = await this.state.process(item.payload);
-        const stored = { payload: item.payload, status: result.status, body: result.body };
-        this.results.set(this.nextSeq, stored);
-        for (const resolve of item.waiters) resolve({ status: result.status, body: result.body });
-        this.nextSeq++;
-        this.clearGapTimer();
+        this.inFlight = { seq: this.nextSeq, item };
+        try {
+          const result = await this.state.process(item.payload);
+          const stored = { payload: item.payload, status: result.status, body: result.body };
+          this.results.set(this.nextSeq, stored);
+          for (const resolve of item.waiters) resolve({ status: result.status, body: result.body });
+          this.nextSeq++;
+          this.clearGapTimer();
+        } catch (error) {
+          for (const resolve of item.waiters) resolve({ status: 500, body: { error: 'INTERNAL' } });
+        } finally {
+          this.inFlight = null;
+        }
         continue;
       }
 

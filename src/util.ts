@@ -30,8 +30,8 @@ export function clone<T>(value: T): T {
 export function getPath(obj: any, dotted: string): any {
   let cur = obj;
   for (const part of dotted.split('.')) {
-    if (!isObject(cur) && !Array.isArray(cur)) return undefined;
-    cur = cur?.[part];
+    if (!isObject(cur) || !Object.prototype.hasOwnProperty.call(cur, part)) return undefined;
+    cur = cur[part];
     if (cur === undefined || cur === null) return undefined;
   }
   return cur;

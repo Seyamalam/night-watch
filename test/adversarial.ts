@@ -171,9 +171,30 @@ async function validationMatrix() {
   await c.handle(start());
   const futureVerdict = verdict(2, 1, 2, 'FRAUD');
   const result = await c.handle(futureVerdict);
-  assert(result.status === 400 && result.body.error === 'INVALID_FIELD', 'verdict cannot reference itself');
+  assert(result.status === 200 && result.body.decision === 'ACK', 'future verdict is accepted with no money effect');
 }
 
+
+
+async function inFlightDuplicate() {
+  const slowAi = { run: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    return { response: JSON.stringify({ when: { fact: 'unknown.concept', op: 'eq', value: true }, then: { decision: 'APPROVE', reason: 'NONE', freeze: false }, stop: false }) };
+  }};
+  const c = new SessionCoordinator(slowAi);
+  await c.handle(start());
+  const update = {
+    session_id: 'T', seq: 2, type: 'RULES_UPDATE', ts: ts(1), received_at: ts(1),
+    rules: { version: 'V2', default: { decision: 'APPROVE', reason: 'NONE' }, rules: [{ id: 'R-U', priority: 1, enabled: true, text: 'If the moon phase is bright, approve it with no fraud reason, and keep checking the rest.' }] },
+  };
+  const firstPromise = c.handle(update);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const duplicatePromise = c.handle(update);
+  const mismatchPromise = c.handle({ ...update, rules: { ...update.rules, version: 'OTHER' } });
+  const [first, duplicate, mismatch] = await Promise.all([firstPromise, duplicatePromise, mismatchPromise]);
+  assert(first.status === 200 && duplicate.status === 200 && JSON.stringify(first.body) === JSON.stringify(duplicate.body), 'in-flight duplicate repeats compilation response');
+  assert(mismatch.status === 409 && mismatch.body.error === 'PAYLOAD_MISMATCH', 'in-flight changed payload mismatch');
+}
 
 async function rulesUpdateAndDisabledFacts() {
   const initialRules = [{ id: 'R-A', priority: 1, enabled: true, text: 'If the amount is 100000 Taka or more, decline it as card testing, and keep checking the rest.' }];
@@ -231,6 +252,7 @@ async function main() {
   await confirmedFraudPayee();
   await validation();
   await validationMatrix();
+  await inFlightDuplicate();
   await rulesUpdateAndDisabledFacts();
   await enabledRuleFactsIncludeBuiltins();
   await clarifiedMultiMatchAndDuplicate();
