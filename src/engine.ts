@@ -100,10 +100,15 @@ function validateConfig(config: any): string | null {
   if (!int(config.hold_capacity_per_hour) || config.hold_capacity_per_hour < 0) return 'INVALID_FIELD';
   if (!int(config.gap_timeout_ms) || config.gap_timeout_ms <= 0) return 'INVALID_FIELD';
   if (!Array.isArray(config.accounts)) return 'INVALID_FIELD';
+  const accountIds = new Set<string>();
+  const customerIds = new Set<string>();
   for (const a of config.accounts) {
     if (!isObject(a)) return 'INVALID_FIELD';
     if (missing(a, ['account_id', 'customer_id', 'balance'])) return 'MISSING_FIELD';
     if (!str(a.account_id) || !str(a.customer_id) || !int(a.balance) || a.balance < 0) return 'INVALID_FIELD';
+    if (accountIds.has(a.account_id) || customerIds.has(a.customer_id)) return 'INVALID_FIELD';
+    accountIds.add(a.account_id);
+    customerIds.add(a.customer_id);
   }
   if (!isObject(config.rules)) return 'INVALID_FIELD';
   return null;
