@@ -188,6 +188,14 @@ function validateEvent(event: any, state: NightState): any | null {
     }
   }
 
+  const nightConfig = event.type === 'SESSION_START' ? event.config : state.config;
+  if (nightConfig && validTs(nightConfig.night_start) && validTs(nightConfig.night_end)) {
+    const eventTime = Date.parse(event.ts);
+    if (eventTime < Date.parse(nightConfig.night_start) || eventTime > Date.parse(nightConfig.night_end)) {
+      return err(400, 'INVALID_FIELD');
+    }
+  }
+
   if ((MONEY_OUT_TYPES.has(event.type) || MONEY_IN_TYPES.has(event.type))) {
     const account = state.accounts.get(event.account_id);
     if (!account) return err(400, 'UNKNOWN_ACCOUNT');
@@ -536,6 +544,7 @@ export class SessionCoordinator {
     if (!config) return this.state;
     const shadow = Object.assign(Object.create(Object.getPrototypeOf(this.state)), this.state);
     shadow.started = true;
+    shadow.config = config;
     shadow.accounts = new Map((config.accounts || []).map((a: any) => [a.account_id, {
       account_id: a.account_id,
       customer_id: a.customer_id,
