@@ -142,6 +142,13 @@ function cloneJson<T>(value: T): T {
   return value === undefined ? value : JSON.parse(JSON.stringify(value));
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('AI compilation timed out')), ms)),
+  ]);
+}
+
 export async function compileRuleWithAI(rule: any, ai: any): Promise<any | null> {
   if (!ai) return null;
   const cacheKey = rule.text;
@@ -152,16 +159,17 @@ export async function compileRuleWithAI(rule: any, ai: any): Promise<any | null>
 Compile this one rule. Keep the id exactly. Input rule JSON:
 ${JSON.stringify(rule)}
 Return only the output JSON object.`;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const deadline = Date.now() + 6200;
+  while (Date.now() < deadline) {
     try {
-      const result = await ai.run(MODEL, {
+      const result = await withTimeout(ai.run(MODEL, {
         messages: [
           { role: 'system', content: 'You are a precise compiler. Return only syntactically valid JSON.' },
           { role: 'user', content: user },
         ],
         temperature: 0,
         max_tokens: 1536,
-      });
+      }), Math.max(1, deadline - Date.now()));
       const parsed = extractJson(aiResponseText(result));
       const rules = validateCompiled({ rules: [parsed?.rules?.[0] || parsed] }, [rule]);
       if (rules?.length === 1) {
