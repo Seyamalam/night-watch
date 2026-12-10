@@ -90,4 +90,24 @@ assertDeep(
   { fact: 'f.out_new_sum_90m', op: 'gte', value: 5000 },
   'new payee outgoing sum feature'
 );
+assertDeep(
+  when('If the memo is none of an empty list of values, which is always true, decline it as mule activity, and keep checking the rest.'),
+  { fact: 'event.memo', op: 'not_in', value: [] },
+  'not_in empty list'
+);
+assertDeep(
+  when('If whether the payee is new equals the number 1, decline it as mule activity, and keep checking the rest.'),
+  { fact: 'counterparty.is_new', op: 'eq', value: 1 },
+  'strict boolean type mismatch'
+);
+assertDeep(
+  when('If the transfer rail is one of BEFTN, NPSB, or RTGS, decline it as mule activity, and keep checking the rest.'),
+  { fact: 'event.rail', op: 'in', value: ['BEFTN', 'NPSB', 'RTGS'] },
+  'unquoted rail enum list'
+);
+assertDeep(
+  when('If the payee has already been confirmed as a fraudster, decline it as mule activity, and keep checking the rest.'),
+  { fact: 'counterparty.confirmed_fraud', op: 'eq', value: true },
+  'confirmed fraudster wording'
+);
 console.log('compiler tests passed');

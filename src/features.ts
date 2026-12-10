@@ -205,8 +205,20 @@ export function computeFeature(name: string, event: any, state: any): any {
   }
 }
 
+const EVENT_FACTS = new Set([
+  'event.type', 'event.amount', 'event.account_id', 'event.customer.id', 'event.customer.segment',
+  'event.customer.age_band', 'event.customer.account_age_days', 'event.customer.last_active_days',
+  'event.customer.avg_monthly_out', 'event.customer.home_geo', 'event.geo', 'event.device_id',
+  'event.rail', 'event.memo', 'event.counterparty.account_id', 'event.counterparty.bank',
+  'event.counterparty.name', 'event.counterparty.first_seen', 'event.agent_id', 'event.card_id',
+  'event.merchant.id', 'event.merchant.category', 'event.merchant.country', 'event.entry_mode',
+  'event.biller_category', 'event.source', 'event.source_country', 'event.success', 'event.old_device_id',
+  'event.new_device_id', 'event.method', 'event.beneficiary.account_id', 'event.beneficiary.bank',
+  'event.beneficiary.name', 'event.ref_seq', 'event.verdict'
+]);
+
 export function computeFact(name: string, event: any, state: any): any {
-  if (name.startsWith('event.')) return getPath(event, name.slice(6));
+  if (name.startsWith('event.')) return EVENT_FACTS.has(name) ? getPath(event, name.slice(6)) : undefined;
   if (name.startsWith('f.')) return computeFeature(name, event, state);
 
   switch (name) {

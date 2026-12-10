@@ -90,8 +90,8 @@ function maskQuoted(text: string): string {
 }
 
 function protectEventTypeLists(s: string): string {
-  const type = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?)';
-  const seriesOrPair = new RegExp(`\\b(${type}(?:\\s*,\\s*${type})*(?:\\s*,)?\\s+or\\s+${type})\\b`, 'gi');
+  const enumTerm = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?|device changes?|SIM swaps?|password resets?|beneficiary adds?|salary credits?|incoming remittances?|analyst verdicts?|rules updates?|session starts?|session ends?|BEFTN|NPSB|RTGS|INTERNAL|ELDERLY|STUDENT|SALARIED|BUSINESS|EXPAT_FAMILY|GENERAL|18-25|26-35|36-45|46-59|60\\+|ONLINE|POS|LEGIT|FRAUD)';
+  const seriesOrPair = new RegExp(`\\b(${enumTerm}(?:\\s*,\\s*${enumTerm})*(?:\\s*,)?\\s+or\\s+${enumTerm})\\b`, 'gi');
   return s.replace(seriesOrPair, '($1)');
 }
 
@@ -158,9 +158,17 @@ function parseScalar(raw: string): any {
 
 function parseList(text: string): any[] {
   if (/empty list/i.test(text)) return [];
+  const opMatch = text.match(/(?:is|are)\s+(?:one|none)\s+of\s+([\s\S]+)$/i);
   const colon = text.indexOf(':');
-  const body = colon >= 0 ? text.slice(colon + 1) : text;
-  const pieces = splitCommaList(body);
+  let body = opMatch ? opMatch[1] : colon >= 0 ? text.slice(colon + 1) : text;
+  body = body.replace(/^\s*these(?:,\s*ignoring case)?\s*:?\s*/i, '');
+  if (!body.includes('"')) {
+    const firstQuote = text.indexOf('"');
+    if (!opMatch && colon < 0 && firstQuote >= 0) body = text.slice(firstQuote);
+  }
+  body = stripWrapping(body);
+  if (body.startsWith('(') && body.endsWith(')')) body = body.slice(1, -1);
+  const pieces = splitCommaList(body).flatMap((part) => scanSplitWord(part, 'or'));
   return pieces.map(parseScalar);
 }
 
@@ -174,6 +182,7 @@ function numericComparison(s: string): { op: string; value: number } | null {
     [/\bless than\s+(-?\d+)\b/i, 'lt'],
     [/\b(?:equal to|equals)\s+the number\s+(-?\d+)\b/i, 'eq'],
     [/\b(?:is|was|were|are)\s+exactly\s+(-?\d+)\b/i, 'eq'],
+    [/\b(?:is|was|were|are|equals?)\s+(-?\d+)(?:\s*(?:taka|minutes?|days?|percent|%))?\s*$/i, 'eq'],
   ];
   for (const [re, op] of tests) {
     const m = s.match(re);
@@ -185,12 +194,12 @@ function numericComparison(s: string): { op: string; value: number } | null {
 function valueComparison(s: string): { op: string; value: any } | null {
   if (/is missing or null|are missing or null|missing or null/i.test(s)) return { op: 'is_missing', value: null };
   if (/contains any of these, ignoring case/i.test(s)) return { op: 'contains_any', value: parseList(s) };
-  if (/is one of|are one of|one of an empty list/i.test(s)) return { op: 'in', value: parseList(s) };
   if (/is none of|are none of|none of an empty list/i.test(s)) return { op: 'not_in', value: parseList(s) };
+  if (/is one of|are one of|(?<!n)one of an empty list/i.test(s)) return { op: 'in', value: parseList(s) };
   if (/is not equal to|is something other than|are not equal to/i.test(s)) {
     const q = s.match(/"([^"]*)"/);
     if (q) return { op: 'neq', value: q[1] };
-    const n = s.match(/(-?\d+)\s*$/);
+    const n = s.match(/(-?\d+)(?:\s*(?:taka|minutes?|days?|percent|%))?\s*$/i);
     if (n) return { op: 'neq', value: Number(n[1]) };
     const b = s.match(/\b(true|false)\s*$/i);
     if (b) return { op: 'neq', value: b[1].toLowerCase() === 'true' };
@@ -227,6 +236,8 @@ function tailFeatureNumeric(s: string, fact: string) {
 
 function sameAsHome(s: string) {
   if (/home|usual city|usual district|usual place|home geo/i.test(s)) {
+    const cmp = valueComparison(s);
+    if (cmp) return leaf('txn.geo_is_home', cmp);
     if (/not|outside|away from|different|other than/i.test(s)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
     return { fact: 'txn.geo_is_home', op: 'eq', value: true };
   }
@@ -235,6 +246,8 @@ function sameAsHome(s: string) {
 
 function enumValueFromWords(s: string): any {
   const x = s.toLowerCase();
+  if (/\blegit\b/.test(x)) return 'LEGIT';
+  if (/\bfraud\b/.test(x)) return 'FRAUD';
   if (/\brtgs\b/.test(x)) return 'RTGS';
   if (/\bnpsb\b/.test(x)) return 'NPSB';
   if (/\bbeftn\b/.test(x)) return 'BEFTN';
@@ -297,6 +310,15 @@ function enumAwareLeaf(s: string, fact: string) {
     const enumValue = fact === 'event.type' ? eventTypeValue(s) : enumValueFromWords(s);
     if (enumValue !== undefined) return { fact, op: 'neq', value: enumValue };
   }
+  const grouped = s.match(/\(([^()]+)\)/);
+  if (grouped) {
+    const pieces = splitCommaList(grouped[1]).flatMap((part) => scanSplitWord(part, 'or'));
+    const mapper = fact === 'event.type' ? eventTypeValue : enumValueFromWords;
+    const values = pieces.map(mapper);
+    if (pieces.length > 1 && values.every((value) => value !== undefined)) {
+      return { fact, op: /none of/i.test(s) ? 'not_in' : 'in', value: values };
+    }
+  }
   const cmp = valueComparison(s);
   if (cmp) {
     const out = { ...cmp };
@@ -315,15 +337,16 @@ function semanticLeaf(raw: string): any {
 
   // Exact semantic shortcuts whose wording implies a boolean comparison. Do not
   // steal aggregate feature phrases such as sums to new payees.
-  const featureLike = /sum|total|number|count|largest|maximum|biggest|in the \d+ minutes|before this one|before this event/.test(x);
+  if (/whether\s+(?:the\s+)?payee is new/.test(x)) return leaf('counterparty.is_new', valueComparison(s) || { op: 'eq', value: true });
+  const featureLike = /sum|total|\bnumber\s+of\b|count|largest|maximum|biggest|in the \d+ minutes|before this one|before this event/.test(x);
   if (!featureLike && /payee[^\n]*(?:never paid before|has not paid|have not paid)|not paid this payee|never paid this payee|never paid before|new payee|payee is new/.test(x)) {
     return { fact: 'counterparty.is_new', op: 'eq', value: true };
   }
   if (!featureLike && /payee[^\n]*(?:has been paid|have paid|they paid)[^\n]*before/.test(x) && !/never|not paid/.test(x)) {
     return { fact: 'counterparty.is_new', op: 'eq', value: false };
   }
-  if (/confirmed[^\n]*fraud/.test(x)) {
-    const negative = /not confirmed|never confirmed|has not confirmed|have not confirmed/.test(x);
+  if (/confirmed[^\n]*(?:fraud|fraudster)|(?:fraud|fraudster)[^\n]*confirmed/.test(x)) {
+    const negative = /not confirmed|never confirmed|has not been confirmed|have not been confirmed|has not confirmed|have not confirmed/.test(x);
     return leaf('counterparty.confirmed_fraud', valueComparison(s) || { op: 'eq', value: !negative });
   }
 
@@ -410,11 +433,11 @@ function semanticLeaf(raw: string): any {
 
   // Counterparty facts.
   if (/minutes? since.*beneficiary|beneficiary.*minutes?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
-  if (/first paid this payee|first_seen_days|days ago.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
+  if (/first paid this payee|first_seen_days|days ago.*first paid|days since.*first paid|how many days.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
 
   // Built-ins.
   if (/available balance|could still spend|account balance|balance/.test(x)) return leaf('account.balance', valueComparison(s));
-  if (/hour.*dhaka|hour of|clock.*hour/.test(x)) return leaf('txn.hour', valueComparison(s));
+  if (/hour.*dhaka|dhaka.*hour|hour of|clock.*hour/.test(x)) return leaf('txn.hour', valueComparison(s));
   if (/^(?:the\s+)?(?:customer(?:'s)?|their)\s+(?:home geo|usual city|usual district|usual place)\b/.test(x) || /^(?:the\s+)?(?:home geo|usual city|usual district|usual place)\s+(?:is|was|are|equals?)/.test(x)) {
     return leaf('event.customer.home_geo', valueComparison(s));
   }
@@ -423,11 +446,11 @@ function semanticLeaf(raw: string): any {
   if (/percent|percentage/.test(x) && /monthly/.test(x)) return leaf('txn.amount_pct_of_monthly_avg', valueComparison(s));
 
   // Event field and enum-ish comparisons.
-  if (/event type|event is|this is a|it's a|it is a/.test(x) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
+  if ((/event type|event is|this is a|this one is a|it's a|it is a|payment is a|transaction is a/.test(x) || /\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:transfer|login|mfs cash-out|card payment|bill payment|device change|sim swap|password reset|beneficiary add|salary credit|incoming remittance|analyst verdict)\b/.test(x)) && (eventTypeValue(s) || hasComplexEnumOperator(x))) {
     return enumAwareLeaf(s, 'event.type');
   }
   if (/amount/.test(x) && !/average monthly|monthly outgoing/.test(x)) {
-    if (/in the \d+ minutes|earlier|latest|sum|total|number|count|largest|maximum|biggest|same account|same customer|same card|same device/.test(x)) return null;
+    if (/in the \d+ minutes|earlier|latest|sum|total|\bnumber\s+of\b|count|largest|maximum|biggest|same account|same customer|same card|same device/.test(x)) return null;
     return leaf('event.amount', valueComparison(s));
   }
   if (/rail/.test(x) || /sent by|transfer rail/.test(x)) {
@@ -452,6 +475,8 @@ function semanticLeaf(raw: string): any {
   if (/entry mode|online|pos\b/.test(x)) {
     return enumAwareLeaf(s, 'event.entry_mode');
   }
+  if (/ref_seq|reference seq|earlier seq|verdict is about/.test(x)) return leaf('event.ref_seq', valueComparison(s));
+  if (/verdict/.test(x)) return enumAwareLeaf(s, 'event.verdict');
   if (/(?:own account|customer(?:'s)? account|account id|the account)\s+(?:is|was|are|equals?|is one of|is none of|is missing)/.test(x) && !/payee|counterparty/.test(x)) {
     return leaf('event.account_id', valueComparison(s));
   }
@@ -478,7 +503,9 @@ function semanticLeaf(raw: string): any {
     return leaf('event.card_id', valueComparison(s));
   }
   if (/reset method|method/.test(x)) return leaf('event.method', valueComparison(s));
-  if (/login|log ?in|success/.test(x) && /succeeded|success|worked/.test(x)) {
+  if (/login|log ?in|success/.test(x) && /succeeded|success|worked|work|failed/.test(x)) {
+    const cmp = valueComparison(s);
+    if (cmp) return leaf('event.success', cmp);
     if (/\bnot\b|did not|didn't|failed/.test(x)) return { fact: 'event.success', op: 'eq', value: false };
     if (/succeeded|worked|successful|was successful/.test(x)) return { fact: 'event.success', op: 'eq', value: true };
   }
