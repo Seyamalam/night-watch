@@ -110,6 +110,8 @@ function validateEvent(event: any, state: NightState): any | null {
   if (!EVENT_TYPES.has(event.type)) return err(400, 'UNKNOWN_TYPE');
   if (!validTs(event.ts) || !validTs(event.received_at)) return err(400, 'INVALID_FIELD');
   if (Date.parse(event.received_at) < Date.parse(event.ts)) return err(400, 'INVALID_FIELD');
+  if (event.type === 'SESSION_START' && event.seq !== 1) return err(400, 'INVALID_FIELD');
+  if (state.started && event.type === 'SESSION_START') return err(400, 'INVALID_FIELD');
   if (!state.started && event.type !== 'SESSION_START') return err(400, 'UNKNOWN_SESSION');
 
   const req = REQUIRED[event.type] || [];
@@ -525,23 +527,34 @@ export class SessionCoordinator {
   }
 
   async handle(event: any): Promise<{ status: number; body: any }> {
+    const seq = isObject(event) && int(event.seq) ? event.seq : null;
+    if (seq !== null) {
+      const prior = this.results.get(seq);
+      if (prior) {
+        if (!deepEqual(prior.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
+        return { status: prior.status, body: prior.body };
+      }
+      const existingPending = this.pending.get(seq);
+      if (existingPending) {
+        if (!deepEqual(existingPending.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
+        return new Promise((resolve) => existingPending.waiters.push(resolve));
+      }
+    }
+
     const validation = this.validate(event);
     if (validation) return validation;
-
-    const seq = event.seq;
-    const prior = this.results.get(seq);
-    if (prior) {
-      if (!deepEqual(prior.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
-      return { status: prior.status, body: prior.body };
-    }
-
-    const existingPending = this.pending.get(seq);
-    if (existingPending) {
-      if (!deepEqual(existingPending.payload, event)) return err(409, 'PAYLOAD_MISMATCH');
-      return new Promise((resolve) => existingPending.waiters.push(resolve));
-    }
-
+    if (seq === null) return err(400, 'INVALID_FIELD');
     if (seq < this.nextSeq || this.givenUp.has(seq)) return err(409, 'STALE_SEQ');
+
+    const known = [
+      ...[...this.state.processed.values()].map((x: any) => x.payload),
+      ...[...this.pending.values()].map((x) => x.payload),
+    ];
+    const lower = known.filter((x) => x.seq < seq).sort((a, b) => b.seq - a.seq)[0];
+    const upper = known.filter((x) => x.seq > seq).sort((a, b) => a.seq - b.seq)[0];
+    if ((lower && Date.parse(event.ts) <= Date.parse(lower.ts)) || (upper && Date.parse(event.ts) >= Date.parse(upper.ts))) {
+      return err(400, 'INVALID_FIELD');
+    }
 
     const item: PendingItem = { payload: event, waiters: [] };
     this.pending.set(seq, item);
