@@ -124,9 +124,16 @@ function normalizeCondition(x: any): any {
   if (out.fact === 'event.customer.segment' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\s+/g, '_');
   if (out.fact === 'event.rail' && typeof out.value === 'string') out.value = out.value.toUpperCase();
   if (out.fact === 'event.entry_mode' && typeof out.value === 'string') out.value = out.value.toUpperCase();
-  if (out.fact === 'event.type' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\s+|-/g, '_');
+  if (out.fact === 'event.type' && typeof out.value === 'string') {
+    const normalizedType = out.value.toUpperCase().replace(/\s+|-/g, '_');
+    out.value = ({ CARD_PAYMENT: 'CARD_TXN', MFS_CASH_OUT: 'MFS_CASHOUT', BILL_PAYMENT: 'BILL_PAY', INCOMING_REMITTANCE: 'REMITTANCE_IN' } as any)[normalizedType] || normalizedType;
+  }
   if (['event.customer.segment', 'event.rail', 'event.entry_mode', 'event.type'].includes(out.fact) && Array.isArray(out.value)) {
-    out.value = out.value.map((item: any) => typeof item === 'string' ? item.toUpperCase().replace(/\s+|-/g, '_') : item);
+    out.value = out.value.map((item: any) => {
+      if (typeof item !== 'string') return item;
+      const normalizedItem = item.toUpperCase().replace(/\s+|-/g, '_');
+      return out.fact === 'event.type' ? (({ CARD_PAYMENT: 'CARD_TXN', MFS_CASH_OUT: 'MFS_CASHOUT', BILL_PAYMENT: 'BILL_PAY', INCOMING_REMITTANCE: 'REMITTANCE_IN' } as any)[normalizedItem] || normalizedItem) : normalizedItem;
+    });
   }
   if (out.fact === 'f.mins_since_beneficiary_add') out.fact = 'counterparty.mins_since_beneficiary_add';
   return out;

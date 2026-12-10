@@ -120,7 +120,7 @@ function replaceOutsideQuotes(s: string, re: RegExp, replacement: string): strin
 }
 
 function protectEventTypeLists(s: string): string {
-  const enumTerm = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?|device changes?|SIM swaps?|password resets?|beneficiary adds?|salary credits?|incoming remittances?|analyst verdicts?|rules updates?|session starts?|session ends?|BEFTN|NPSB|RTGS|INTERNAL|ELDERLY|STUDENT|SALARIED|BUSINESS|EXPAT_FAMILY|GENERAL|18-25|26-35|36-45|46-59|60\\+|ONLINE|POS|LEGIT|FRAUD)';
+  const enumTerm = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?|device changes?|SIM swaps?|password resets?|beneficiary adds?|salary credits?|incoming remittances?|analyst verdicts?|rules updates?|session starts?|session ends?|BEFTN|NPSB|RTGS|INTERNAL|ELDERLY(?: customers?)?|STUDENTS?|SALARIED(?: customers?)?|BUSINESS(?: customers?)?|EXPAT_FAMILY|expat family(?: customers?)?|GENERAL(?: customers?)?|18-25|26-35|36-45|46-59|60\\+|ONLINE|POS|LEGIT|FRAUD)';
   const seriesOrPair = new RegExp(`\\b(${enumTerm}(?:\\s*,\\s*${enumTerm})*(?:\\s*,)?\\s+or\\s+${enumTerm})(?![\\w+])`, 'gi');
   let out = replaceOutsideQuotes(s, seriesOrPair, '($1)');
   out = replaceOutsideQuotes(out, /(?<![\w-])(-?\d+(?:\s*,\s*-?\d+)*(?:\s*,)?\s+or\s+-?\d+)(?![\w-])/g, '($1)');
@@ -250,9 +250,13 @@ function valueComparison(s: string): { op: string; value: any } | null {
     if (q) return { op: 'neq', value: q[1] };
     const n = s.match(/(-?\d+)(?:\s*(?:taka|minutes?|days?|percent|%))?\s*$/i);
     if (n) return { op: 'neq', value: Number(n[1]) };
+    const typedNeq = s.match(/(?:the boolean\s+(true|false)|the number\s+(-?\d+)|the string\s+"([\s\S]*)")\s*$/i);
+    if (typedNeq) return { op: 'neq', value: typedNeq[1] !== undefined ? typedNeq[1].toLowerCase() === 'true' : typedNeq[2] !== undefined ? Number(typedNeq[2]) : typedNeq[3] };
     const b = plain.match(/\b(true|false)\s*$/i);
     if (b) return { op: 'neq', value: b[1].toLowerCase() === 'true' };
   }
+  const typedEq = s.match(/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+(the boolean\s+(?:true|false)|the number\s+-?\d+|the string\s+"[\s\S]*")\s*$/i);
+  if (typedEq) return { op: 'eq', value: parseScalar(typedEq[1]) };
   const nc = numericComparison(s);
   if (nc) return nc;
   if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+null\b/i.test(plain)) return { op: 'eq', value: null };
@@ -274,7 +278,9 @@ function unknownLeaf(s: string) {
 
 function windowOf(s: string): number | null {
   const m = s.match(/(?:in|during|over)\s+(?:the\s+)?(?:past\s+|previous\s+)?(\d+)\s+minutes?\s+(?:before|prior to|leading up to)/i);
-  return m ? Number(m[1]) : null;
+  if (m) return Number(m[1]);
+  const last = s.match(/(?:in|during|over)\s+(?:the\s+)?(?:past|previous|last)\s+(\d+)\s+minutes?/i);
+  return last ? Number(last[1]) : null;
 }
 
 function featureNumeric(s: string, fact: string) {
@@ -285,7 +291,7 @@ function tailFeatureNumeric(s: string, fact: string) {
   const boundary = /before this (?:event|one)/i.exec(s);
   let tail = boundary ? s.slice(boundary.index + boundary[0].length) : s;
   if (!boundary) {
-    const matches = [...s.matchAll(/\b(?:is|are|was|were)\s+(?=(?:the number\s+)?-?\d)/gi)];
+    const matches = [...s.matchAll(/\b(?:is|are|was|were)\b/gi)];
     const last = matches[matches.length - 1];
     tail = last && last.index !== undefined ? s.slice(last.index) : s;
   }
@@ -399,6 +405,9 @@ function semanticLeaf(raw: string): any {
   const s = stripWrapping(raw).replace(/^that\s+/i, '');
   const x = maskQuoted(s).toLowerCase();
 
+  if (/^all of an empty list of conditions are met/.test(x)) return { all: [] };
+  if (/^(?:any|one) of an empty list of conditions/.test(x)) return { any: [] };
+
   // Exact semantic shortcuts whose wording implies a boolean comparison. Do not
   // steal aggregate feature phrases such as sums to new payees.
   if (/whether\s+(?:the\s+)?payee is new/.test(x)) return leaf('counterparty.is_new', valueComparison(s) || { op: 'eq', value: true });
@@ -417,7 +426,7 @@ function semanticLeaf(raw: string): any {
   }
 
   // Minutes-since features.
-  const minutesSinceWording = /minutes?\s+ago|minutes?\s+since|minutes?\s+from|whole minutes/.test(x);
+  const minutesSinceWording = /minutes?\s+ago|minutes?[^\n]{0,35}\bsince|minutes?\s+from|minutes?\s+(?:have|has)\s+passed\s+since|whole minutes/.test(x);
   if (/sim/.test(x) && (minutesSinceWording || /latest sim/.test(x))) return featureNumeric(s, 'f.mins_since_sim_swap');
   if (/password reset/.test(x) && minutesSinceWording) return featureNumeric(s, 'f.mins_since_reset');
   if ((/device change|changed device/.test(x) && (minutesSinceWording || /time since|how long since/.test(x))) || (/time since/.test(x) && /changed device|device change/.test(x))) return featureNumeric(s, 'f.mins_since_device_change');
@@ -443,12 +452,17 @@ function semanticLeaf(raw: string): any {
   }
 
   // Outgoing payment counts and sums.
-  const outgoingList = /transfers?, mfs cash-outs?, card payments? (?:or|and) bill payments?/.test(x);
+  const outgoingList = /transfers?,\s*mfs cash-outs?,\s*card payments?\s*,?\s*(?:or|and)\s*bill payments?/.test(x);
   const outgoingFeatureContext = /outgoing payments?/.test(x) || (outgoingList && /same account|before this|minutes?\s+before|minutes?\s+prior/.test(x));
   if (outgoingFeatureContext) {
     const w = windowOf(s);
-    const countLike = /\b(?:number|count|times)\b/.test(x) || (/payments?/.test(x) && !/sum|total|combined|amount/.test(x));
-    const sumLike = /sum|combined|total amount|amount/.test(x) && !/\b(?:number|count|times)\b/.test(x);
+    const featureText = x
+      .replace(/current event (?:also )?(?:counts|counting)(?: if it qualifies)?/g, 'current event')
+      .replace(/current event (?:is )?(?:not counting|does not count)/g, 'current event')
+      .replace(/does not count the current event/g, 'current event')
+      .replace(/not counting this|not including this|excluding this|including this|include this|counting this/g, ' ');
+    const countLike = /\b(?:number|count|times)\b/.test(featureText) || (/payments?/.test(featureText) && !/sum|total|combined|amount/.test(featureText));
+    const sumLike = /sum|combined|total amount|amount/.test(featureText) && !/\b(?:number|count|times)\b/.test(featureText);
     if (sumLike && w) {
       if (includesCurrent && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
       if (!includesCurrent && [15, 30, 60, 90].includes(w)) return featureNumeric(s, `f.out_sum_${w}m`);
@@ -526,13 +540,13 @@ function semanticLeaf(raw: string): any {
   // Counterparty facts.
   if (/minutes?/.test(x) && /beneficiary/.test(x) && /added|adds?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
   if (/minutes? since.*beneficiary|beneficiary.*minutes?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
-  if (/first_seen_days|days ago.*first paid|days since.*first paid|how many days.*first paid|calendar days.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
+  if (/first_seen_days|first paid this payee\s+\d+\s+days?\s+ago|days ago.*first paid|days since.*first paid|how many days.*first paid|calendar days.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
   if (/date[^\n]*first paid|first paid[^\n]*date|first seen|first_seen/.test(x)) return leaf('event.counterparty.first_seen', valueComparison(s));
 
   // Built-ins.
   if (/available balance|could still spend|account balance|balance/.test(x)) return leaf('account.balance', valueComparison(s));
   if (/hour.*dhaka|dhaka.*hour|hour of|clock.*hour/.test(x)) return leaf('txn.hour', valueComparison(s));
-  const homeFieldWording = /customer(?:'s)?\s+(?:home geo|usual city|usual district|usual place)|(?:home geo|usual city|usual district|usual place)\s+of\s+(?:the\s+)?customer/.test(x);
+  const homeFieldWording = /customer(?:'s)?\s+(?:home geo|usual city|usual district|usual place)|(?:home geo|usual city|usual district|usual place)\s+of\s+(?:the\s+)?customer|customer(?:'s)?\s+(?:usually\s+)?lives\s+in/.test(x);
   if (homeFieldWording && (/missing or null|one of|none of|not equal|something other|"/.test(x))) {
     return leaf('event.customer.home_geo', valueComparison(s));
   }
@@ -554,10 +568,10 @@ function semanticLeaf(raw: string): any {
   if (/rail/.test(x) || /sent by|transfer rail/.test(x)) {
     return enumAwareLeaf(s, 'event.rail');
   }
-  if (/segment/.test(x) || /customer[^.]*\b(?:is|are|was|were)\s+(?:elderly|student|salaried|business|expat family|general)\b|\b(?:elderly|student|salaried|business|expat family|general)\s+customers?/.test(x)) {
+  if (/segment/.test(x) || /customer[^.]*\b(?:is|are|was|were)\s+(?:(?:a|an)\s+)?(?:elderly|student|salaried|business|expat family|general)\b|\b(?:elderly|student|salaried|business|expat family|general)\s+customers?/.test(x)) {
     return enumAwareLeaf(s, 'event.customer.segment');
   }
-  if (/account age|age of the account|account's age|days since (?:the )?account was opened|account was opened/.test(x)) return leaf('event.customer.account_age_days', valueComparison(s));
+  if (/account age|age of the account|account's age|days since (?:the )?account was opened|account was opened|account is \d+ days? old|account is only \d+ days? old/.test(x)) return leaf('event.customer.account_age_days', valueComparison(s));
   if (/age band|aged|\bage\b/.test(x)) {
     return enumAwareLeaf(s, 'event.customer.age_band');
   }
@@ -626,8 +640,8 @@ function parseCondition(raw: string): any {
     const child = parseCondition(s.replace(/^it is not the case that\s+/i, ''));
     return child ? { not: child } : null;
   }
-  if (/all of an empty list of conditions are met/i.test(s)) return { all: [] };
-  if (/any of an empty list of conditions|one of an empty list of conditions/i.test(s)) return { any: [] };
+  if (/^all of an empty list of conditions are met/i.test(s)) return { all: [] };
+  if (/^(?:any|one) of an empty list of conditions/i.test(s)) return { any: [] };
 
   const spoken = s.match(/^(?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten) things(?: come together)?|all of these|all of the following|any one of these|any of these|any one of the following)\s*:\s*([\s\S]+)$/i);
   if (spoken) {
