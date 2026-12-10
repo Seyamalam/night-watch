@@ -159,6 +159,35 @@ async function validationMatrix() {
   assert(result.status === 400 && result.body.error === 'INVALID_FIELD', 'verdict cannot reference itself');
 }
 
+
+async function rulesUpdateAndDisabledFacts() {
+  const initialRules = [{ id: 'R-A', priority: 1, enabled: true, text: 'If the amount is 100000 Taka or more, decline it as card testing, and keep checking the rest.' }];
+  const c = new SessionCoordinator();
+  await c.handle(start(initialRules));
+  await c.handle(transfer(2, 1, 100));
+  const update = {
+    session_id: 'T', seq: 3, type: 'RULES_UPDATE', ts: ts(2), received_at: ts(2),
+    rules: { version: 'T2', default: { decision: 'APPROVE', reason: 'NONE' }, rules: [
+      { id: 'R-OFF', priority: 1, enabled: false, text: 'If the amount is 1 Taka or more, decline it as card testing, and keep checking the rest.' },
+      { id: 'R-ON', priority: 2, enabled: true, text: 'If the number of outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 10 minutes before this one is 1 or more, decline it as mule activity, and keep checking the rest.' },
+    ] }
+  };
+  const ack = await c.handle(update);
+  assert(ack.status === 200 && ack.body.decision === 'ACK', 'rules update ack');
+  const hit = await c.handle(transfer(4, 3, 100));
+  assert(hit.body.decision === 'DECLINE' && hit.body.matched_rules.join(',') === 'R-ON', 'updated rules use prior history');
+  assert(!('event.amount' in (hit.body.facts || {})), 'facts omit event fields');
+  assert(hit.body.facts?.['f.out_count_10m'] === 1, 'enabled rule feature fact reported');
+}
+
+async function enabledRuleFactsIncludeBuiltins() {
+  const rules = [{ id: 'R-B', priority: 1, enabled: true, text: 'If the available balance is 1 Taka or more, approve it with no fraud reason, and keep checking the rest.' }];
+  const c = new SessionCoordinator();
+  await c.handle(start(rules));
+  const r = await c.handle(transfer(2, 1, 100));
+  assert(r.body.facts?.['account.balance'] === 1000, 'built-in fact reported');
+}
+
 async function main() {
   await ledgerConcurrency();
   await holdCapacityAndVerdict();
@@ -169,6 +198,8 @@ async function main() {
   await confirmedFraudPayee();
   await validation();
   await validationMatrix();
+  await rulesUpdateAndDisabledFacts();
+  await enabledRuleFactsIncludeBuiltins();
   console.log('adversarial tests passed');
 }
 
