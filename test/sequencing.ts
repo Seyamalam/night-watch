@@ -60,10 +60,23 @@ async function pendingDuplicates() {
   assert(a.status === 200 && b.status === 200 && JSON.stringify(a.body) === JSON.stringify(b.body), 'pending duplicate waits for same response');
 }
 
+async function invalidOrderingDoesNotConsumeSeq() {
+  const c = new SessionCoordinator();
+  await c.handle(start());
+  const good2 = await c.handle(login(2));
+  assert(good2.status === 200, 'ordered baseline event accepted');
+  const bad3 = { ...login(3), ts: ts(1), received_at: ts(1) };
+  const rejected = await c.handle(bad3);
+  assert(rejected.status === 400 && rejected.body.error === 'INVALID_FIELD', 'non-increasing timestamp rejected');
+  const replacement = await c.handle(login(3));
+  assert(replacement.status === 200, 'valid replacement uses same seq after invalid rejection');
+}
+
 async function main() {
   await missingArrivesInTime();
   await droppedEventBecomesStale();
   await pendingDuplicates();
+  await invalidOrderingDoesNotConsumeSeq();
   console.log('sequencing tests passed');
 }
 main().catch((error) => { console.error(error); process.exit(1); });
