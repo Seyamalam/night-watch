@@ -55,4 +55,39 @@ assertDeep(
   { fact: 'f.senders_to_cp_60m', op: 'gte', value: 2 },
   'inclusive sender feature'
 );
+assertDeep(
+  when('If the transfer rail is one of: RTGS, NPSB, decline it as mule activity, and keep checking the rest.'),
+  { fact: 'event.rail', op: 'in', value: ['RTGS', 'NPSB'] },
+  'rail list'
+);
+assertDeep(
+  when('If the transfer rail is not equal to RTGS, decline it as mule activity, and keep checking the rest.'),
+  { fact: 'event.rail', op: 'neq', value: 'RTGS' },
+  'rail inequality'
+);
+assertDeep(
+  when('If the account age is 50 days or more, decline it as dormant reactivation, and keep checking the rest.'),
+  { fact: 'event.customer.account_age_days', op: 'gte', value: 50 },
+  'account age is not age band'
+);
+assertDeep(
+  when('If the average monthly outgoing amount is 1000 Taka or more, approve it with no fraud reason, and keep checking the rest.'),
+  { fact: 'event.customer.avg_monthly_out', op: 'gte', value: 1000 },
+  'monthly average is not event amount'
+);
+assertDeep(
+  when('If the latest outgoing memo contains any of these, ignoring case: "cash", decline it as a social engineering scam, and keep checking the rest.'),
+  { fact: 'f.last_out_memo', op: 'contains_any', value: ['cash'] },
+  'latest outgoing memo feature'
+);
+assertDeep(
+  when('If the customer has not paid this payee before, decline it as an account takeover, and keep checking the rest.'),
+  { fact: 'counterparty.is_new', op: 'eq', value: true },
+  'unpaid payee wording'
+);
+assertDeep(
+  when('If the sum of transfer amounts to payees never paid before from the same account in the 90 minutes before this event is 5000 Taka or more, decline it as mule activity, and keep checking the rest.'),
+  { fact: 'f.out_new_sum_90m', op: 'gte', value: 5000 },
+  'new payee outgoing sum feature'
+);
 console.log('compiler tests passed');

@@ -151,6 +151,21 @@ async function validationMatrix() {
   await expectError((e) => ({ ...e, memo: 7 }), 'INVALID_FIELD', 'non-string memo invalid');
   await expectError((e) => ({ ...e, customer: { ...e.customer, segment: 'BAD' } }), 'INVALID_FIELD', 'unknown customer segment invalid');
   await expectError((e) => ({ ...e, customer: { ...e.customer, id: 'C-2' } }), 'INVALID_FIELD', 'account ownership mismatch invalid');
+  await expectError((e) => ({ ...e, counterparty: { ...e.counterparty, first_seen: '2026-12-11' } }), 'INVALID_FIELD', 'future first_seen invalid');
+
+  const badConfig = start();
+  badConfig.config.night_end = badConfig.config.night_start;
+  const badStartResult = await new SessionCoordinator().handle(badConfig);
+  assert(badStartResult.status === 400 && badStartResult.body.error === 'INVALID_FIELD', 'empty night window invalid');
+
+  const unknownCustomerLogin = {
+    session_id: 'T', seq: 2, type: 'LOGIN', ts: ts(1), received_at: ts(1),
+    customer: { ...customer, id: 'C-999' }, device_id: 'D-1', geo: 'Dhaka', success: true,
+  };
+  const unknownCustomerCoordinator = new SessionCoordinator();
+  await unknownCustomerCoordinator.handle(start());
+  const unknownCustomerResult = await unknownCustomerCoordinator.handle(unknownCustomerLogin);
+  assert(unknownCustomerResult.status === 400 && unknownCustomerResult.body.error === 'INVALID_FIELD', 'unknown customer invalid');
 
   const c = new SessionCoordinator();
   await c.handle(start());

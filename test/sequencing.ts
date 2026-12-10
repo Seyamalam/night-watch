@@ -11,7 +11,7 @@ function ts(minute: number, second = 0) {
 function start(gap = 300) {
   return {
     session_id: 'T', seq: 1, type: 'SESSION_START', ts: ts(0), received_at: ts(0),
-    config: { night_start: ts(0), night_end: '2026-12-11T04:00:00+06:00', hold_capacity_per_hour: 1, gap_timeout_ms: gap, accounts: [], rules: ruleset }
+    config: { night_start: ts(0), night_end: '2026-12-11T04:00:00+06:00', hold_capacity_per_hour: 1, gap_timeout_ms: gap, accounts: [{ account_id: 'A-1', customer_id: 'C-1', balance: 1000 }], rules: ruleset }
   };
 }
 function login(seq: number) {

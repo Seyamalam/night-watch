@@ -97,6 +97,7 @@ function validateConfig(config: any): string | null {
   if (!isObject(config)) return 'INVALID_FIELD';
   if (missing(config, ['night_start', 'night_end', 'hold_capacity_per_hour', 'gap_timeout_ms', 'accounts', 'rules'])) return 'MISSING_FIELD';
   if (!validTs(config.night_start) || !validTs(config.night_end)) return 'INVALID_FIELD';
+  if (Date.parse(config.night_end) <= Date.parse(config.night_start)) return 'INVALID_FIELD';
   if (!int(config.hold_capacity_per_hour) || config.hold_capacity_per_hour < 0) return 'INVALID_FIELD';
   if (!int(config.gap_timeout_ms) || config.gap_timeout_ms <= 0) return 'INVALID_FIELD';
   if (!Array.isArray(config.accounts)) return 'INVALID_FIELD';
@@ -136,6 +137,9 @@ function validateEvent(event: any, state: NightState): any | null {
   if (hasCustomer) {
     const e = validateCustomer(event.customer);
     if (e) return err(400, e);
+    if (state.started && ![...state.accounts.values()].some((a) => a.customer_id === event.customer.id)) {
+      return err(400, 'INVALID_FIELD');
+    }
   }
 
   switch (event.type) {
@@ -143,6 +147,7 @@ function validateEvent(event: any, state: NightState): any | null {
       if (!RAILS.has(event.rail) || !str(event.device_id) || !str(event.geo)) return err(400, 'INVALID_FIELD');
       const e = validateCounterparty(event.counterparty);
       if (e) return err(400, e);
+      if (event.counterparty.first_seen !== null && event.counterparty.first_seen > event.ts.slice(0, 10)) return err(400, 'INVALID_FIELD');
       break;
     }
     case 'MFS_CASHOUT':
