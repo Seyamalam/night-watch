@@ -1,6 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Hono } from 'hono';
-import { compileRulesetWithAI } from './ai-compiler';
 import { SessionCoordinator } from './engine';
 import { isObject, jsonResponse } from './util';
 
@@ -76,25 +75,6 @@ export class NightSessionDO extends DurableObject<Env> {
 const app = new Hono<{ Bindings: Env }>();
 
 app.get('/health', (c) => c.json({ status: 'ok' }, 200));
-
-app.get('/ai-probe', async (c) => {
-  try {
-    const model = c.req.query('model') || '@cf/meta/llama-4-scout-17b-16e-instruct';
-    const result = await c.env.AI.run(model, {
-      messages: [{ role: 'user', content: 'Return only the JSON object {"ok":true}' }],
-      max_tokens: 80,
-    });
-    return c.json({ ok: true, result }, 200);
-  } catch (error: any) {
-    return c.json({ ok: false, error: String(error?.message || error) }, 500);
-  }
-});
-
-app.post('/ai-compile-debug', async (c) => {
-  const ruleset = await c.req.json();
-  const compiled = await compileRulesetWithAI(ruleset, c.env.AI, c.env.AI_GATEWAY_API_KEY);
-  return c.json({ compiled }, compiled ? 200 : 422);
-});
 
 app.post('/decide', async (c) => {
   let event: any;
