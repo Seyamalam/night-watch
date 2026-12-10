@@ -500,6 +500,23 @@ export function compileRuleText(text: string): any | null {
   };
 }
 
+export function compileRuleAsMissing(text: string): any {
+  const parts = stripOutcome(text);
+  if (!parts) {
+    return {
+      when: { fact: 'unknown.concept', op: 'eq', value: true },
+      then: { decision: 'APPROVE', reason: 'NONE', freeze: false },
+      stop: false,
+    };
+  }
+  const comparison = valueComparison(parts.condition) || numericComparison(parts.condition) || { op: 'eq', value: true };
+  return {
+    when: { fact: 'unknown.concept', op: comparison.op, value: comparison.value },
+    then: { decision: parts.decision, reason: parts.reason, freeze: parts.freeze },
+    stop: parts.stop,
+  };
+}
+
 export function compileRuleset(input: any): any | null {
   try {
     const rules = [];

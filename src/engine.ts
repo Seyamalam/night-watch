@@ -1,5 +1,5 @@
 import { compileRuleWithAI } from './ai-compiler';
-import { compileRuleText } from './compiler';
+import { compileRuleAsMissing, compileRuleText } from './compiler';
 import { collectFacts, computeFact, MONEY_IN_TYPES, MONEY_OUT_TYPES } from './features';
 import { ackBody, deepEqual, isObject } from './util';
 
@@ -327,8 +327,8 @@ export class NightState {
     if (aiJobs.length) {
       const aiRules = await Promise.all(aiJobs.map(({ rule }) => compileRuleWithAI(rule, this.ai, this.gatewayApiKey)));
       for (const [jobIndex, compiled] of aiRules.entries()) {
-        if (!compiled) return null;
-        rules[aiJobs[jobIndex].index] = compiled;
+        const job = aiJobs[jobIndex];
+        rules[job.index] = compiled || { id: job.rule.id, priority: job.rule.priority, enabled: job.rule.enabled, ...compileRuleAsMissing(job.rule.text) };
       }
     }
     return { version: input.version, default: input.default, rules };
