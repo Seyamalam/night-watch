@@ -10,9 +10,13 @@ Night Watch is a stateful HTTP fraud-rule engine exposing:
 ## Stack
 
 - TypeScript
+- Hono v5 HTTP framework
 - Cloudflare Workers
 - Cloudflare Durable Objects for strongly consistent per-session ordering and state
-- No database: each night is isolated inside its own Durable Object
+- Durable Object storage snapshots so night state survives object eviction
+- Vercel AI SDK and Vercel AI Gateway for constrained free-model rule compilation fallback
+- Cloudflare Workers AI as an additional rule-compilation fallback
+- No external database: each night is isolated inside its own Durable Object
 
 ## Setup
 
@@ -41,6 +45,8 @@ Current deployment: `https://night-watch-byte-city.venue-mind.workers.dev`
 ## AI tools used
 
 - Devin (Cognition AI coding assistant) for implementation, debugging, testing, and deployment assistance.
+- Vercel AI SDK / AI Gateway, using only zero-cost models in a failover chain: `reflection/beam-contributor`, `subquadratic/subq-savant-1.4`, and `recursive/flint-v1.1`.
+- Cloudflare Workers AI model `@cf/meta/llama-3.3-70b-instruct-fp8-fast` as fallback compilation capacity.
 
 ## Problem documents
 

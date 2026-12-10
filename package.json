@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "tsx test/replay.ts",
+    "test": "tsx test/replay.ts && tsx test/adversarial.ts && tsx test/sequencing.ts && tsx test/features.ts && tsx test/rush.ts",
     "typecheck": "tsc --noEmit",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"
