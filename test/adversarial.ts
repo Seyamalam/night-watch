@@ -101,6 +101,33 @@ async function validation() {
   assert((await c.handle(badAmount)).body.error === 'INVALID_FIELD', 'non-positive amount validation');
 }
 
+async function validationMatrix() {
+  async function expectError(mutate: (event: any) => any, code: string, label: string) {
+    const c = new SessionCoordinator();
+    await c.handle(start());
+    const event = mutate(transfer(2, 1, 100));
+    const result = await c.handle(event);
+    assert(result.status === 400 && result.body.error === code, label);
+  }
+
+  await expectError((e) => ({ ...e, amount: 10.5 }), 'INVALID_FIELD', 'fractional amount invalid');
+  await expectError((e) => ({ ...e, rail: 'BAD' }), 'INVALID_FIELD', 'unknown rail invalid');
+  await expectError((e) => ({ ...e, account_id: 'A-9' }), 'UNKNOWN_ACCOUNT', 'unknown source account');
+  await expectError((e) => ({ ...e, rail: 'INTERNAL' }), 'UNKNOWN_ACCOUNT', 'unknown internal receiver');
+  await expectError((e) => ({ ...e, rail: 'INTERNAL', counterparty: { ...e.counterparty, account_id: 'A-1' } }), 'INVALID_FIELD', 'internal transfer to self invalid');
+  await expectError((e) => ({ ...e, ts: '2026-02-30T23:00:00+06:00', received_at: '2026-02-30T23:00:00+06:00' }), 'INVALID_FIELD', 'impossible calendar timestamp invalid');
+  await expectError((e) => ({ ...e, received_at: ts(0, 59) }), 'INVALID_FIELD', 'received_at before ts invalid');
+  await expectError((e) => ({ ...e, memo: 7 }), 'INVALID_FIELD', 'non-string memo invalid');
+  await expectError((e) => ({ ...e, customer: { ...e.customer, segment: 'BAD' } }), 'INVALID_FIELD', 'unknown customer segment invalid');
+  await expectError((e) => ({ ...e, customer: { ...e.customer, id: 'C-2' } }), 'INVALID_FIELD', 'account ownership mismatch invalid');
+
+  const c = new SessionCoordinator();
+  await c.handle(start());
+  const futureVerdict = verdict(2, 1, 2, 'FRAUD');
+  const result = await c.handle(futureVerdict);
+  assert(result.status === 400 && result.body.error === 'INVALID_FIELD', 'verdict cannot reference itself');
+}
+
 async function main() {
   await ledgerConcurrency();
   await holdCapacityAndVerdict();
@@ -108,6 +135,7 @@ async function main() {
   await internalTransfer();
   await duplicateAndMismatch();
   await validation();
+  await validationMatrix();
   console.log('adversarial tests passed');
 }
 
