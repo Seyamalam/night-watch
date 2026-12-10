@@ -56,22 +56,35 @@ function splitCommaList(s: string): string[] {
   return parts.map((p) => stripWrapping(p).replace(/^(?:and|or)\s+/i, '')).filter(Boolean);
 }
 
+function maskQuoted(text: string): string {
+  let out = '';
+  let quote = false;
+  for (const ch of text) {
+    if (ch === '"') {
+      quote = !quote;
+      out += ch;
+    } else out += quote ? ' ' : ch;
+  }
+  return out;
+}
+
 function stripOutcome(text: string): { condition: string; decision: string; reason: string; freeze: boolean; stop: boolean } | null {
   const s = cleanText(text);
-  const dm = s.match(/\b(approve|hold|decline)\b/i);
+  const masked = maskQuoted(s);
+  const dm = masked.match(/\b(approve|hold|decline)\b/i);
   if (!dm || dm.index === undefined) return null;
   const dw = dm[1].toLowerCase();
   const decision = dw === 'approve' ? 'APPROVE' : dw === 'hold' ? 'HOLD' : 'DECLINE';
 
   let reason = 'NONE';
-  if (/account takeover/i.test(s)) reason = 'ACCOUNT_TAKEOVER';
-  else if (/mule activity/i.test(s)) reason = 'MULE_ACTIVITY';
-  else if (/social engineering scam/i.test(s)) reason = 'SOCIAL_ENGINEERING_SCAM';
-  else if (/card testing/i.test(s)) reason = 'CARD_TESTING';
-  else if (/dormant reactivation/i.test(s)) reason = 'DORMANT_REACTIVATION';
+  if (/account takeover/i.test(masked)) reason = 'ACCOUNT_TAKEOVER';
+  else if (/mule activity/i.test(masked)) reason = 'MULE_ACTIVITY';
+  else if (/social engineering scam/i.test(masked)) reason = 'SOCIAL_ENGINEERING_SCAM';
+  else if (/card testing/i.test(masked)) reason = 'CARD_TESTING';
+  else if (/dormant reactivation/i.test(masked)) reason = 'DORMANT_REACTIVATION';
 
-  const freeze = /freeze the account/i.test(s);
-  const stop = /don't check any further rules|do not check any further rules/i.test(s);
+  const freeze = /freeze the account/i.test(masked);
+  const stop = /don't check any further rules|do not check any further rules/i.test(masked);
 
   let condition = '';
   const before = s.slice(0, dm.index);
