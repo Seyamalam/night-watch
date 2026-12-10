@@ -136,9 +136,22 @@ function aiResponseText(result: any): string {
   return JSON.stringify(result);
 }
 
-export async function compileRulesetWithAI(input: any, ai: any): Promise<any | null> {
+const AI_CACHE = new Map<string, any>();
+
+function cloneJson<T>(value: T): T {
+  return value === undefined ? value : JSON.parse(JSON.stringify(value));
+}
+
+export async function compileRuleWithAI(rule: any, ai: any): Promise<any | null> {
   if (!ai) return null;
-  const user = `${LANGUAGE_BRIEF}\nCompile every rule in this ruleset. Keep ids exactly. Input ruleset JSON:\n${JSON.stringify(input)}\nReturn only the output JSON object.`;
+  const cacheKey = rule.text;
+  const cached = AI_CACHE.get(cacheKey);
+  if (cached) return { id: rule.id, priority: rule.priority, enabled: rule.enabled, ...cloneJson(cached) };
+
+  const user = `${LANGUAGE_BRIEF}
+Compile this one rule. Keep the id exactly. Input rule JSON:
+${JSON.stringify(rule)}
+Return only the output JSON object.`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const result = await ai.run(MODEL, {
@@ -147,16 +160,26 @@ export async function compileRulesetWithAI(input: any, ai: any): Promise<any | n
           { role: 'user', content: user },
         ],
         temperature: 0,
-        max_tokens: 4096,
+        max_tokens: 1536,
       });
       const parsed = extractJson(aiResponseText(result));
-      const rules = validateCompiled(parsed, input.rules || []);
-      if (rules) {
-        return { version: input.version, default: input.default, rules };
+      const rules = validateCompiled({ rules: [parsed?.rules?.[0] || parsed] }, [rule]);
+      if (rules?.length === 1) {
+        const semantic = { when: rules[0].when, then: rules[0].then, stop: rules[0].stop };
+        if (AI_CACHE.size > 500) AI_CACHE.clear();
+        AI_CACHE.set(cacheKey, cloneJson(semantic));
+        return rules[0];
       }
     } catch (_) {
       // Retry once, then compilation fails.
     }
   }
   return null;
+}
+
+export async function compileRulesetWithAI(input: any, ai: any): Promise<any | null> {
+  if (!ai) return null;
+  const rules = await Promise.all((input.rules || []).map((rule: any) => compileRuleWithAI(rule, ai)));
+  if (rules.some((rule) => !rule)) return null;
+  return { version: input.version, default: input.default, rules };
 }

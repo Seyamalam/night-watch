@@ -1,5 +1,5 @@
-import { compileRulesetWithAI } from './ai-compiler';
-import { compileRuleset } from './compiler';
+import { compileRuleWithAI } from './ai-compiler';
+import { compileRuleText } from './compiler';
 import { collectFacts, computeFact, MONEY_IN_TYPES, MONEY_OUT_TYPES } from './features';
 import { ackBody, deepEqual, isObject } from './util';
 
@@ -279,7 +279,21 @@ export class NightState {
   }
 
   async compile(input: any) {
-    return compileRuleset(input) || await compileRulesetWithAI(input, this.ai);
+    const rules: any[] = [];
+    const aiJobs: Array<{ index: number; rule: any }> = [];
+    for (const [index, rule] of (input.rules || []).entries()) {
+      const compiled = compileRuleText(rule.text);
+      if (compiled) rules[index] = { id: rule.id, priority: rule.priority, enabled: rule.enabled, ...compiled };
+      else aiJobs.push({ index, rule });
+    }
+    if (aiJobs.length) {
+      const aiRules = await Promise.all(aiJobs.map(({ rule }) => compileRuleWithAI(rule, this.ai)));
+      for (const [jobIndex, compiled] of aiRules.entries()) {
+        if (!compiled) return null;
+        rules[aiJobs[jobIndex].index] = compiled;
+      }
+    }
+    return { version: input.version, default: input.default, rules };
   }
 
   async process(event: any): Promise<{ status: number; body: any }> {
