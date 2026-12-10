@@ -196,6 +196,13 @@ function featureNumeric(s: string, fact: string) {
   return leaf(fact, numericComparison(s) || valueComparison(s));
 }
 
+function tailFeatureNumeric(s: string, fact: string) {
+  const matches = [...s.matchAll(/\b(?:is|are|was|were)\s+(?=(?:the number\s+)?-?\d)/gi)];
+  const last = matches[matches.length - 1];
+  const tail = last && last.index !== undefined ? s.slice(last.index) : s;
+  return leaf(fact, numericComparison(tail) || valueComparison(tail));
+}
+
 function sameAsHome(s: string) {
   if (/home|usual city|usual district|usual place|home geo/i.test(s)) {
     if (/not|outside|away from|different|other than/i.test(s)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
@@ -302,7 +309,7 @@ function semanticLeaf(raw: string): any {
     if (w === 120) return featureNumeric(s, 'f.card_max_120m');
     if (w === 30) return featureNumeric(s, 'f.card_max_30m');
   }
-  if (/card payments?/.test(x) && /small|at most 100/.test(x) && windowOf(s) === 10) return null;
+  if (/card payments?/.test(x) && /small|at most 100|100 taka or less/.test(x) && windowOf(s) === 10) return tailFeatureNumeric(s, 'f.small_card_10m');
   if (/card payments?/.test(x)) {
     const w = windowOf(s);
     if (w === 5) return featureNumeric(s, 'f.card_cnt_5m');
@@ -332,7 +339,7 @@ function semanticLeaf(raw: string): any {
   }
   if (/different people|different customers/.test(x) && /device/.test(x) && w === 60) return featureNumeric(s, 'f.dev_people_60m');
   if (/different devices/.test(x) && w === 60) return featureNumeric(s, 'f.devices_60m');
-  if (/same device/.test(x) && /at least 10000/.test(x) && w === 60) return null;
+  if (/same device/.test(x) && /at least 10000|10000 taka or more/.test(x) && w === 60 && /transfer|cash-out/.test(x)) return tailFeatureNumeric(s, 'f.dev_big_60m');
   if (/amount/.test(x) && /same customer/.test(x) && w === 60 && /sum|total/.test(x)) return featureNumeric(s, 'f.cust_amt_60m');
 
   // Latest string facts.
