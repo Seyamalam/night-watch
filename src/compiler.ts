@@ -280,7 +280,7 @@ function semanticLeaf(raw: string): any {
     if (w === 120) return featureNumeric(s, 'f.card_max_120m');
     if (w === 30) return featureNumeric(s, 'f.card_max_30m');
   }
-  if (/card payments?/.test(x) && /small|at most 100/.test(x) && windowOf(s) === 10) return featureNumeric(s, 'f.small_card_10m');
+  if (/card payments?/.test(x) && /small|at most 100/.test(x) && windowOf(s) === 10) return null;
   if (/card payments?/.test(x)) {
     const w = windowOf(s);
     if (w === 5) return featureNumeric(s, 'f.card_cnt_5m');
@@ -310,7 +310,7 @@ function semanticLeaf(raw: string): any {
   }
   if (/different people|different customers/.test(x) && /device/.test(x) && w === 60) return featureNumeric(s, 'f.dev_people_60m');
   if (/different devices/.test(x) && w === 60) return featureNumeric(s, 'f.devices_60m');
-  if (/same device/.test(x) && /at least 10000/.test(x) && w === 60) return featureNumeric(s, 'f.dev_big_60m');
+  if (/same device/.test(x) && /at least 10000/.test(x) && w === 60) return null;
   if (/same device/.test(x) && /failed/.test(x) && w === 30) return featureNumeric(s, 'f.dev_fail_30m');
   if (/amount/.test(x) && /same customer/.test(x) && w === 60 && /sum|total/.test(x)) return featureNumeric(s, 'f.cust_amt_60m');
 
