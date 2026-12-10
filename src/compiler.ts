@@ -286,7 +286,7 @@ function semanticLeaf(raw: string): any {
     const countLike = /number|count|times|payments?/.test(x) && !/sum|total|amount/.test(x);
     const sumLike = /sum|total|combined|amount/.test(x);
     if (sumLike && w) {
-      if (/current event (?:also )?counts|including this|include this|this one included/.test(x) && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
+      if (/current event (?:also )?counts|including this|include this|counting this|this one included/.test(x) && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
       if ([15, 30, 60, 90].includes(w)) return featureNumeric(s, `f.out_sum_${w}m`);
     }
     if (countLike && w) {
