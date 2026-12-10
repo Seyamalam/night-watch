@@ -200,7 +200,8 @@ Compile this one rule. Keep the id exactly. Input rule JSON:
 ${JSON.stringify(rule)}
 Return only the output JSON object.`;
   const deadline = Date.now() + 6200;
-  while (ai && Date.now() < deadline) {
+  const gatewayPromise = gatewayApiKey ? compileWithGateway(rule, gatewayApiKey, user, deadline) : Promise.resolve(null);
+  for (let attempt = 0; ai && attempt < 2 && Date.now() < deadline; attempt++) {
     try {
       const result = await withTimeout(ai.run(MODEL, {
         messages: [
@@ -223,7 +224,7 @@ Return only the output JSON object.`;
     }
   }
   if (gatewayApiKey) {
-    const gatewayRule = await compileWithGateway(rule, gatewayApiKey, user, deadline);
+    const gatewayRule = await gatewayPromise;
     if (gatewayRule) {
       const semantic = { when: gatewayRule.when, then: gatewayRule.then, stop: gatewayRule.stop };
       if (AI_CACHE.size > 500) AI_CACHE.clear();
