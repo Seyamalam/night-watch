@@ -522,8 +522,27 @@ export class SessionCoordinator {
   gapStartedAt: number | null = null;
   gapTimer: any = null;
 
+  validationState(): NightState {
+    if (this.state.started) return this.state;
+    const startItem = this.pending.get(1);
+    const config = startItem?.payload?.type === 'SESSION_START' ? startItem.payload.config : null;
+    if (!config) return this.state;
+    const shadow = Object.assign(Object.create(Object.getPrototypeOf(this.state)), this.state);
+    shadow.started = true;
+    shadow.accounts = new Map((config.accounts || []).map((a: any) => [a.account_id, {
+      account_id: a.account_id,
+      customer_id: a.customer_id,
+      opening: a.balance,
+      credits: 0,
+      debits: 0,
+      reserved: 0,
+      frozen: false,
+    }]));
+    return shadow;
+  }
+
   validate(event: any) {
-    return validateEvent(event, this.state);
+    return validateEvent(event, this.validationState());
   }
 
   async handle(event: any): Promise<{ status: number; body: any }> {
