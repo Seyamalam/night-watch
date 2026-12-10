@@ -224,6 +224,10 @@ function eventTypeValue(s: string): any {
   return undefined;
 }
 
+function hasComplexEnumOperator(x: string): boolean {
+  return /not equal to|something other than|is one of|are one of|is none of|are none of/.test(x);
+}
+
 function semanticLeaf(raw: string): any {
   const s = stripWrapping(raw).replace(/^that\s+/i, '');
   const x = s.toLowerCase();
@@ -331,20 +335,24 @@ function semanticLeaf(raw: string): any {
 
   // Event field and enum-ish comparisons.
   if (/event type|this is a|it's a|it is a/.test(x) && eventTypeValue(s)) {
+    if (hasComplexEnumOperator(x)) return null;
     return { fact: 'event.type', op: 'eq', value: eventTypeValue(s) };
   }
   if (/amount/.test(x)) return leaf('event.amount', valueComparison(s));
   if (/rail/.test(x) || /sent by|transfer rail/.test(x)) {
+    if (hasComplexEnumOperator(x)) return null;
     const v = enumValueFromWords(s);
     if (v) return { fact: 'event.rail', op: 'eq', value: v };
     return leaf('event.rail', valueComparison(s));
   }
   if (/segment/.test(x) || /customer[^.]*\b(?:is|are|was|were)\s+(?:elderly|student|salaried|business|expat family|general)\b|\b(?:elderly|student|salaried|business|expat family|general)\s+customers?/.test(x)) {
+    if (hasComplexEnumOperator(x)) return null;
     const v = enumValueFromWords(s);
     if (v) return { fact: 'event.customer.segment', op: 'eq', value: v };
     return leaf('event.customer.segment', valueComparison(s));
   }
   if (/age band|aged|age/.test(x)) {
+    if (hasComplexEnumOperator(x)) return null;
     const v = enumValueFromWords(s);
     if (v) return { fact: 'event.customer.age_band', op: 'eq', value: v };
     return leaf('event.customer.age_band', valueComparison(s));
@@ -360,6 +368,7 @@ function semanticLeaf(raw: string): any {
   if (/source country|remittance came from/.test(x)) return leaf('event.source_country', valueComparison(s));
   if (/salary.*source|who paid the salary/.test(x)) return leaf('event.source', valueComparison(s));
   if (/entry mode|online|pos\b/.test(x)) {
+    if (hasComplexEnumOperator(x)) return null;
     const v = enumValueFromWords(s);
     if (v) return { fact: 'event.entry_mode', op: 'eq', value: v };
     return leaf('event.entry_mode', valueComparison(s));
