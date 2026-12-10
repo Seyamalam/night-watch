@@ -8,7 +8,7 @@ async function decide(event: any) {
   const response = await fetch(`${BASE}/decide`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(event),
   });
-  return { status: response.status, body: await response.json() };
+  return { status: response.status, body: await response.json() as any };
 }
 function start(session: string, balance = 1000) {
   return { session_id: session, seq: 1, type: 'SESSION_START', ts: ts(0), received_at: ts(0), config: {
@@ -28,7 +28,7 @@ function assert(condition: any, label: string) {
 }
 async function main() {
   const health = await fetch(`${BASE}/health`);
-  assert(health.status === 200 && (await health.json()).status === 'ok', 'public health');
+  assert(health.status === 200 && ((await health.json()) as any).status === 'ok', 'public health');
 
   const ordered = `SMOKE-ORDER-${run}`;
   assert((await decide(start(ordered))).status === 200, 'public session start');
