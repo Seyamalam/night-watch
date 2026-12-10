@@ -70,9 +70,8 @@ function maskQuoted(text: string): string {
 
 function protectEventTypeLists(s: string): string {
   const type = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?)';
-  const series = new RegExp(`\\b(${type}(?:\\s*,\\s*${type})+\\s+or\\s+${type})\\b`, 'gi');
-  const pair = new RegExp(`\\b(${type}\\s+or\\s+${type})\\b`, 'gi');
-  return s.replace(series, '($1)').replace(pair, '($1)');
+  const seriesOrPair = new RegExp(`\\b(${type}(?:\\s*,\\s*${type})+\\s+or\\s+${type}|${type}\\s+or\\s+${type})\\b`, 'gi');
+  return s.replace(seriesOrPair, '($1)');
 }
 
 function stripOutcome(text: string): { condition: string; decision: string; reason: string; freeze: boolean; stop: boolean } | null {
@@ -327,7 +326,7 @@ function semanticLeaf(raw: string): any {
     if (w === 15) return featureNumeric(s, 'f.senders_15m');
     if (w === 30) return featureNumeric(s, 'f.cp_senders_30m');
     if (w === 60) {
-      if (/current event (?:also )?counts|including this|include this/.test(x)) return featureNumeric(s, 'f.senders_to_cp_60m');
+      if (/current event (?:also )?counts|including this|include this|counting this/.test(x)) return featureNumeric(s, 'f.senders_to_cp_60m');
       return featureNumeric(s, 'f.payers_60m');
     }
   }
