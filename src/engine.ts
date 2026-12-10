@@ -48,7 +48,21 @@ function str(v: any): boolean {
 }
 
 function validTs(v: any): boolean {
-  return str(v) && TS_RE.test(v) && !Number.isNaN(Date.parse(v));
+  if (!str(v) || !TS_RE.test(v)) return false;
+  const [y, mo, d, h, mi, sec] = [
+    Number(v.slice(0, 4)), Number(v.slice(5, 7)), Number(v.slice(8, 10)),
+    Number(v.slice(11, 13)), Number(v.slice(14, 16)), Number(v.slice(17, 19)),
+  ];
+  if (h > 23 || mi > 59 || sec > 59) return false;
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
+}
+
+function validDate(v: any): boolean {
+  if (!str(v) || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [y, mo, d] = [Number(v.slice(0, 4)), Number(v.slice(5, 7)), Number(v.slice(8, 10))];
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d;
 }
 
 function missing(obj: any, fields: string[]): boolean {
@@ -60,7 +74,7 @@ function validateCustomer(c: any): string | null {
   if (missing(c, CUSTOMER_FIELDS)) return 'MISSING_FIELD';
   if (!str(c.id) || !str(c.home_geo)) return 'INVALID_FIELD';
   if (!SEGMENTS.has(c.segment) || !AGE_BANDS.has(c.age_band)) return 'INVALID_FIELD';
-  if (!int(c.account_age_days) || !int(c.last_active_days) || !int(c.avg_monthly_out) || c.avg_monthly_out < 0) return 'INVALID_FIELD';
+  if (!int(c.account_age_days) || c.account_age_days < 0 || !int(c.last_active_days) || c.last_active_days < 0 || !int(c.avg_monthly_out) || c.avg_monthly_out < 0) return 'INVALID_FIELD';
   return null;
 }
 
@@ -68,7 +82,7 @@ function validateCounterparty(cp: any): string | null {
   if (!isObject(cp)) return 'INVALID_FIELD';
   if (missing(cp, ['account_id', 'bank', 'name']) || !('first_seen' in cp)) return 'MISSING_FIELD';
   if (!str(cp.account_id) || !str(cp.bank) || !str(cp.name)) return 'INVALID_FIELD';
-  if (cp.first_seen !== null && !/^\d{4}-\d{2}-\d{2}$/.test(cp.first_seen)) return 'INVALID_FIELD';
+  if (cp.first_seen !== null && !validDate(cp.first_seen)) return 'INVALID_FIELD';
   return null;
 }
 
@@ -102,6 +116,8 @@ function validateEvent(event: any, state: NightState): any | null {
   if (missing(event, req)) return err(400, 'MISSING_FIELD');
 
   if ('amount' in event && (!int(event.amount) || event.amount <= 0)) return err(400, 'INVALID_FIELD');
+  if ('account_id' in event && !str(event.account_id)) return err(400, 'INVALID_FIELD');
+  if ('memo' in event && event.memo !== null && !str(event.memo)) return err(400, 'INVALID_FIELD');
   if ('customer' in event) {
     const e = validateCustomer(event.customer);
     if (e) return err(400, e);
@@ -151,7 +167,7 @@ function validateEvent(event: any, state: NightState): any | null {
       break;
     }
     case 'ANALYST_VERDICT':
-      if (!int(event.ref_seq) || event.ref_seq <= 0 || !VERDICTS.has(event.verdict)) return err(400, 'INVALID_FIELD');
+      if (!int(event.ref_seq) || event.ref_seq <= 0 || event.ref_seq >= event.seq || !VERDICTS.has(event.verdict)) return err(400, 'INVALID_FIELD');
       break;
     case 'RULES_UPDATE':
       if (!isObject(event.rules)) return err(400, 'INVALID_FIELD');
@@ -163,11 +179,14 @@ function validateEvent(event: any, state: NightState): any | null {
     }
   }
 
-  if ((MONEY_OUT_TYPES.has(event.type) || MONEY_IN_TYPES.has(event.type)) && !state.accounts.has(event.account_id)) {
-    return err(400, 'UNKNOWN_ACCOUNT');
+  if ((MONEY_OUT_TYPES.has(event.type) || MONEY_IN_TYPES.has(event.type))) {
+    const account = state.accounts.get(event.account_id);
+    if (!account) return err(400, 'UNKNOWN_ACCOUNT');
+    if (event.customer?.id && account.customer_id !== event.customer.id) return err(400, 'INVALID_FIELD');
   }
-  if (event.type === 'TRANSFER' && event.rail === 'INTERNAL' && !state.accounts.has(event.counterparty.account_id)) {
-    return err(400, 'UNKNOWN_ACCOUNT');
+  if (event.type === 'TRANSFER' && event.rail === 'INTERNAL') {
+    if (!state.accounts.has(event.counterparty.account_id)) return err(400, 'UNKNOWN_ACCOUNT');
+    if (event.counterparty.account_id === event.account_id) return err(400, 'INVALID_FIELD');
   }
   return null;
 }
