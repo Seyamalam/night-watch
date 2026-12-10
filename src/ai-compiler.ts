@@ -81,12 +81,32 @@ function extractJson(text: string): any {
   throw new Error('No JSON object in model response');
 }
 
-function validCondition(x: any): boolean {
-  if (!x || typeof x !== 'object') return false;
-  if (Array.isArray(x.all)) return x.all.every(validCondition);
-  if (Array.isArray(x.any)) return x.any.every(validCondition);
-  if (x.not) return validCondition(x.not);
-  return typeof x.fact === 'string' && typeof x.op === 'string' && ['eq','neq','gt','gte','lt','lte','in','not_in','contains_any','is_missing'].includes(x.op) && 'value' in x;
+function validCondition(x: any, depth = 0): boolean {
+  if (!x || typeof x !== 'object' || depth > 5) return false;
+  if (Array.isArray(x.all)) return x.all.every((c) => validCondition(c, depth + 1));
+  if (Array.isArray(x.any)) return x.any.every((c) => validCondition(c, depth + 1));
+  if (x.not) return validCondition(x.not, depth + 1);
+  if (typeof x.fact !== 'string' || typeof x.op !== 'string' || !('value' in x)) return false;
+  const v = x.value;
+  switch (x.op) {
+    case 'eq':
+    case 'neq':
+      return v === null || ['string', 'number', 'boolean'].includes(typeof v);
+    case 'gt':
+    case 'gte':
+    case 'lt':
+    case 'lte':
+      return typeof v === 'number' && Number.isInteger(v);
+    case 'in':
+    case 'not_in':
+      return Array.isArray(v) && v.every((item) => item === null || ['string', 'number', 'boolean'].includes(typeof item));
+    case 'contains_any':
+      return Array.isArray(v) && v.every((item) => typeof item === 'string');
+    case 'is_missing':
+      return true;
+    default:
+      return false;
+  }
 }
 
 function normalizeCondition(x: any): any {
@@ -104,7 +124,41 @@ function normalizeCondition(x: any): any {
   if (out.fact === 'event.rail' && typeof out.value === 'string') out.value = out.value.toUpperCase();
   if (out.fact === 'event.entry_mode' && typeof out.value === 'string') out.value = out.value.toUpperCase();
   if (out.fact === 'event.type' && typeof out.value === 'string') out.value = out.value.toUpperCase().replace(/\s+|-/g, '_');
+  if (['event.customer.segment', 'event.rail', 'event.entry_mode', 'event.type'].includes(out.fact) && Array.isArray(out.value)) {
+    out.value = out.value.map((item: any) => typeof item === 'string' ? item.toUpperCase().replace(/\s+|-/g, '_') : item);
+  }
+  if (out.fact === 'f.mins_since_beneficiary_add') out.fact = 'counterparty.mins_since_beneficiary_add';
   return out;
+}
+
+function maskQuotedText(text: string): string {
+  let out = '';
+  let quote = false;
+  for (const ch of text.replace(/[’‘]/g, "'").replace(/[“”]/g, '"')) {
+    if (ch === '"') {
+      quote = !quote;
+      out += ch;
+    } else out += quote ? ' ' : ch;
+  }
+  return out;
+}
+
+function outcomeFromText(text: string) {
+  const masked = maskQuotedText(text);
+  const dm = masked.match(/\b(approve|hold|decline)\b/i);
+  const dw = dm?.[1]?.toLowerCase();
+  let reason = 'NONE';
+  if (/account takeover/i.test(masked)) reason = 'ACCOUNT_TAKEOVER';
+  else if (/mule activity/i.test(masked)) reason = 'MULE_ACTIVITY';
+  else if (/social engineering scam/i.test(masked)) reason = 'SOCIAL_ENGINEERING_SCAM';
+  else if (/card testing/i.test(masked)) reason = 'CARD_TESTING';
+  else if (/dormant reactivation/i.test(masked)) reason = 'DORMANT_REACTIVATION';
+  return {
+    decision: dw === 'approve' ? 'APPROVE' : dw === 'hold' ? 'HOLD' : dw === 'decline' ? 'DECLINE' : null,
+    reason,
+    freeze: /freeze the account/i.test(masked),
+    stop: /don't check any further rules|do not check any further rules/i.test(masked),
+  };
 }
 
 function validateCompiled(output: any, inputRules: any[]): any | null {
@@ -116,17 +170,18 @@ function validateCompiled(output: any, inputRules: any[]): any | null {
     if (!r || !validCondition(r.when)) return null;
     if (!r.then || !['APPROVE','HOLD','DECLINE'].includes(r.then.decision)) return null;
     if (!['ACCOUNT_TAKEOVER','MULE_ACTIVITY','SOCIAL_ENGINEERING_SCAM','CARD_TESTING','DORMANT_REACTIVATION','NONE'].includes(r.then.reason)) return null;
+    const outcome = outcomeFromText(source.text || '');
     rules.push({
       id: source.id,
       priority: source.priority,
       enabled: source.enabled,
       when: normalizeCondition(r.when),
       then: {
-        decision: r.then.decision,
-        reason: r.then.reason,
-        freeze: r.then.freeze === true,
+        decision: outcome.decision || r.then.decision,
+        reason: outcome.reason,
+        freeze: outcome.freeze,
       },
-      stop: r.stop === true,
+      stop: outcome.stop,
     });
   }
   return rules;

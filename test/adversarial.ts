@@ -6,8 +6,8 @@ const customer = {
 };
 const customer2 = { ...customer, id: 'C-2' };
 
-function ts(minute: number) {
-  return `2026-12-10T23:${String(minute).padStart(2, '0')}:00+06:00`;
+function ts(minute: number, second = 0) {
+  return `2026-12-10T23:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}+06:00`;
 }
 
 function start(rules: any[] = [], capacity = 1) {
