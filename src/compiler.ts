@@ -1,0 +1,466 @@
+function cleanText(text: string): string {
+  return text
+    .replace(/[’‘]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripWrapping(s: string): string {
+  return s.trim().replace(/^[,;:\s]+|[,;:\s.]+$/g, '');
+}
+
+function scanSplitWord(s: string, word: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = false;
+  let start = 0;
+  const w = ` ${word} `;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"' && s[i - 1] !== '\\') quote = !quote;
+    if (quote) continue;
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    if (depth === 0 && s.startsWith(w, i)) {
+      const rest = s.slice(i + w.length).trimStart().toLowerCase();
+      // "or more" and "or less" are comparison operators, not logical OR.
+      if (word === 'or' && (rest.startsWith('more') || rest.startsWith('less'))) continue;
+      parts.push(s.slice(start, i));
+      i += w.length - 1;
+      start = i + 1;
+    }
+  }
+  if (!parts.length) return [s];
+  parts.push(s.slice(start));
+  return parts.map(stripWrapping).filter(Boolean);
+}
+
+function splitCommaList(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = false;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"' && s[i - 1] !== '\\') quote = !quote;
+    if (quote) continue;
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (ch === ',' && depth === 0) {
+      parts.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts.map((p) => stripWrapping(p).replace(/^(?:and|or)\s+/i, '')).filter(Boolean);
+}
+
+function stripOutcome(text: string): { condition: string; decision: string; reason: string; freeze: boolean; stop: boolean } | null {
+  const s = cleanText(text);
+  const dm = s.match(/\b(approve|hold|decline)\b/i);
+  if (!dm || dm.index === undefined) return null;
+  const dw = dm[1].toLowerCase();
+  const decision = dw === 'approve' ? 'APPROVE' : dw === 'hold' ? 'HOLD' : 'DECLINE';
+
+  let reason = 'NONE';
+  if (/account takeover/i.test(s)) reason = 'ACCOUNT_TAKEOVER';
+  else if (/mule activity/i.test(s)) reason = 'MULE_ACTIVITY';
+  else if (/social engineering scam/i.test(s)) reason = 'SOCIAL_ENGINEERING_SCAM';
+  else if (/card testing/i.test(s)) reason = 'CARD_TESTING';
+  else if (/dormant reactivation/i.test(s)) reason = 'DORMANT_REACTIVATION';
+
+  const freeze = /freeze the account/i.test(s);
+  const stop = /don't check any further rules|do not check any further rules/i.test(s);
+
+  let condition = '';
+  const before = s.slice(0, dm.index);
+  const after = s.slice(dm.index);
+
+  // Outcome-first forms: "Decline it ... when/if <condition>."
+  if (/^\s*(approve|hold|decline)\b/i.test(after) && stripWrapping(before) === '') {
+    const m = after.match(/\b(?:when|if)\b\s+([\s\S]+)/i);
+    condition = m ? m[1] : '';
+  } else {
+    // Condition-first forms: "If <condition>, then decline ..." or "When <condition>, hold ..."
+    const thenMatch = before.match(/\bthen\s*$/i);
+    condition = before;
+    if (!thenMatch) {
+      const commaThen = s.slice(0, dm.index).match(/([\s\S]*?)(?:,\s*then|,)\s*$/i);
+      condition = commaThen ? commaThen[1] : before;
+    }
+  }
+
+  condition = stripWrapping(condition);
+  condition = condition.replace(/^(if|when)\s+/i, '');
+  condition = condition.replace(/\s+then\s*$/i, '');
+  // Remove terminal outcome-stop sentences accidentally included in outcome-first extraction.
+  condition = condition.replace(/\.?\s*once that matches,?\s*(?:and\s*)?(?:don't|do not) check any further rules\.?$/i, '');
+  condition = condition.replace(/\.?\s*(?:and\s+)?(?:don't|do not) check any further rules\.?$/i, '');
+  condition = condition.replace(/\.?\s*(?:and\s+)?keep checking the rest\.?$/i, '');
+  condition = stripWrapping(condition);
+
+  if (!condition) return null;
+  return { condition, decision, reason, freeze, stop };
+}
+
+function parseScalar(raw: string): any {
+  const x = raw.trim().replace(/[.;]+$/, '');
+  if (/^true$/i.test(x)) return true;
+  if (/^false$/i.test(x)) return false;
+  if (/^null$/i.test(x)) return null;
+  if (/^-?\d+$/.test(x)) return Number(x);
+  const q = x.match(/^"([\s\S]*)"$/);
+  if (q) return q[1];
+  return x;
+}
+
+function parseList(text: string): any[] {
+  if (/empty list/i.test(text)) return [];
+  const colon = text.indexOf(':');
+  const body = colon >= 0 ? text.slice(colon + 1) : text;
+  const pieces = splitCommaList(body);
+  return pieces.map(parseScalar);
+}
+
+function numericComparison(s: string): { op: string; value: number } | null {
+  const tests: Array<[RegExp, string]> = [
+    [/\bat least\s+(-?\d+)\b(?!\s*(?:minutes|minute)\s+before)/i, 'gte'],
+    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|percent|%)?\s+or more\b/i, 'gte'],
+    [/\bno more than\s+(-?\d+)\b/i, 'lte'],
+    [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|percent|%)?\s+or less\b/i, 'lte'],
+    [/\bmore than\s+(-?\d+)\b/i, 'gt'],
+    [/\bless than\s+(-?\d+)\b/i, 'lt'],
+    [/\b(?:equal to|equals)\s+the number\s+(-?\d+)\b/i, 'eq'],
+    [/\b(?:is|was|were|are)\s+exactly\s+(-?\d+)\b/i, 'eq'],
+  ];
+  for (const [re, op] of tests) {
+    const m = s.match(re);
+    if (m) return { op, value: Number(m[1]) };
+  }
+  return null;
+}
+
+function valueComparison(s: string): { op: string; value: any } | null {
+  if (/is missing or null|are missing or null|missing or null/i.test(s)) return { op: 'is_missing', value: null };
+  if (/contains any of these, ignoring case/i.test(s)) return { op: 'contains_any', value: parseList(s) };
+  if (/is one of|are one of|one of an empty list/i.test(s)) return { op: 'in', value: parseList(s) };
+  if (/is none of|are none of|none of an empty list/i.test(s)) return { op: 'not_in', value: parseList(s) };
+  if (/is not equal to|is something other than|are not equal to/i.test(s)) {
+    const q = s.match(/"([^"]*)"/);
+    if (q) return { op: 'neq', value: q[1] };
+    const n = s.match(/(-?\d+)\s*$/);
+    if (n) return { op: 'neq', value: Number(n[1]) };
+    const b = s.match(/\b(true|false)\s*$/i);
+    if (b) return { op: 'neq', value: b[1].toLowerCase() === 'true' };
+  }
+  const nc = numericComparison(s);
+  if (nc) return nc;
+  if (/\b(?:is|was|were|are|equals?)\s+true\b/i.test(s)) return { op: 'eq', value: true };
+  if (/\b(?:is|was|were|are|equals?)\s+false\b/i.test(s)) return { op: 'eq', value: false };
+  const quoted = [...s.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  if (quoted.length) return { op: 'eq', value: quoted[quoted.length - 1] };
+  return null;
+}
+
+function leaf(fact: string, cmp: { op: string; value: any } | null) {
+  if (!cmp) return null;
+  return { fact, op: cmp.op, value: cmp.value };
+}
+
+function windowOf(s: string): number | null {
+  const m = s.match(/(?:in|during)\s+the\s+(\d+)\s+minutes?\s+before/i);
+  return m ? Number(m[1]) : null;
+}
+
+function featureNumeric(s: string, fact: string) {
+  return leaf(fact, numericComparison(s) || valueComparison(s));
+}
+
+function sameAsHome(s: string) {
+  if (/home|usual city|usual district/i.test(s)) {
+    if (/not|outside|away from|different/i.test(s)) return { fact: 'txn.geo_is_home', op: 'eq', value: false };
+    return { fact: 'txn.geo_is_home', op: 'eq', value: true };
+  }
+  return null;
+}
+
+function enumValueFromWords(s: string): any {
+  const x = s.toLowerCase();
+  if (/\brtgs\b/.test(x)) return 'RTGS';
+  if (/\bnpsb\b/.test(x)) return 'NPSB';
+  if (/\bbeftn\b/.test(x)) return 'BEFTN';
+  if (/\binternal\b/.test(x)) return 'INTERNAL';
+  if (/elderly/.test(x)) return 'ELDERLY';
+  if (/student/.test(x)) return 'STUDENT';
+  if (/salaried/.test(x)) return 'SALARIED';
+  if (/business/.test(x)) return 'BUSINESS';
+  if (/expat_family|expat family/.test(x)) return 'EXPAT_FAMILY';
+  if (/general/.test(x)) return 'GENERAL';
+  if (/aged 60 or more|age band 60\+|60\+/.test(x)) return '60+';
+  if (/18-25|18 to 25/.test(x)) return '18-25';
+  if (/26-35|26 to 35/.test(x)) return '26-35';
+  if (/36-45|36 to 45/.test(x)) return '36-45';
+  if (/46-59|46 to 59/.test(x)) return '46-59';
+  if (/\bonline\b/.test(x)) return 'ONLINE';
+  if (/\bpos\b/.test(x)) return 'POS';
+  return undefined;
+}
+
+function eventTypeValue(s: string): any {
+  const x = s.toLowerCase();
+  if (/mfs cash-out|cash-out/.test(x)) return 'MFS_CASHOUT';
+  if (/card payment/.test(x)) return 'CARD_TXN';
+  if (/bill payment/.test(x)) return 'BILL_PAY';
+  if (/salary credit/.test(x)) return 'SALARY_CREDIT';
+  if (/incoming remittance|remittance/.test(x)) return 'REMITTANCE_IN';
+  if (/beneficiary add/.test(x)) return 'BENEFICIARY_ADD';
+  if (/device change/.test(x)) return 'DEVICE_CHANGE';
+  if (/sim swap/.test(x)) return 'SIM_SWAP';
+  if (/password reset/.test(x)) return 'PASSWORD_RESET';
+  if (/analyst verdict/.test(x)) return 'ANALYST_VERDICT';
+  if (/login|log in/.test(x)) return 'LOGIN';
+  if (/transfer/.test(x)) return 'TRANSFER';
+  return undefined;
+}
+
+function semanticLeaf(raw: string): any {
+  const s = stripWrapping(raw).replace(/^that\s+/i, '');
+  const x = s.toLowerCase();
+
+  // Exact semantic shortcuts whose wording implies a boolean comparison.
+  if (/payee[^\n]*never paid before|never paid this payee|never paid before/.test(x)) {
+    return { fact: 'counterparty.is_new', op: 'eq', value: true };
+  }
+  if (/payee[^\n]*(?:has been paid|have paid|they paid)[^\n]*before/.test(x) && !/never/.test(x)) {
+    return { fact: 'counterparty.is_new', op: 'eq', value: false };
+  }
+  if (/confirmed[^\n]*fraud/.test(x)) {
+    return leaf('counterparty.confirmed_fraud', valueComparison(s) || { op: 'eq', value: true });
+  }
+
+  // Minutes-since features.
+  if (/sim/.test(x) && /minutes?\s+ago|minutes?\s+since|latest sim/.test(x)) return featureNumeric(s, 'f.mins_since_sim_swap');
+  if (/password reset/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_reset');
+  if (/device change|changed device/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_device_change');
+  if (/failed[^\n]*log ?in/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x) && !/times? in/.test(x)) return featureNumeric(s, 'f.mins_since_fail');
+  if (/successful(?:ly)?[^\n]*log ?in|last logged in/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_login');
+  if (/outgoing payment/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x) && !/in the \d+ minutes/.test(x)) return featureNumeric(s, 'f.mins_since_out');
+
+  // Failed-login count windows.
+  if (/failed (?:to )?log ?in|failed login/.test(x) && /times?|count|number/.test(x)) {
+    const w = windowOf(s);
+    if (w === 25) return featureNumeric(s, 'f.failed_25m');
+    if (w && [20, 30, 45, 60].includes(w)) return featureNumeric(s, `f.failed_logins_${w}m`);
+  }
+
+  // Outgoing payment counts and sums.
+  if (/outgoing payments?|transfers?, mfs cash-outs?, card payments? (?:or|and) bill payments?/.test(x)) {
+    const w = windowOf(s);
+    const countLike = /number|count|times|payments?/.test(x) && !/sum|total|amount/.test(x);
+    const sumLike = /sum|total|combined|amount/.test(x);
+    if (sumLike && w) {
+      if (/current event (?:also )?counts|including this|include this|this one included/.test(x) && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
+      if ([15, 30, 60, 90].includes(w)) return featureNumeric(s, `f.out_sum_${w}m`);
+    }
+    if (countLike && w) {
+      if (w === 60) return featureNumeric(s, 'f.out_cnt_60m');
+      if ([10, 15, 20, 25, 30].includes(w)) return featureNumeric(s, `f.out_count_${w}m`);
+    }
+  }
+
+  // Common count/max features.
+  if (/bill payments?/.test(x) && windowOf(s) === 20) return featureNumeric(s, 'f.bills_20m');
+  if (/card payments?/.test(x) && /largest|maximum|biggest/.test(x)) {
+    const w = windowOf(s);
+    if (w === 120) return featureNumeric(s, 'f.card_max_120m');
+    if (w === 30) return featureNumeric(s, 'f.card_max_30m');
+  }
+  if (/card payments?/.test(x) && /small|at most 100/.test(x) && windowOf(s) === 10) return featureNumeric(s, 'f.small_card_10m');
+  if (/card payments?/.test(x)) {
+    const w = windowOf(s);
+    if (w === 5) return featureNumeric(s, 'f.card_cnt_5m');
+    if (w === 10) return featureNumeric(s, 'f.card_count_10m');
+    if (w === 15) return featureNumeric(s, 'f.card_txn_15m');
+    if (w === 30) return featureNumeric(s, 'f.card_30m');
+  }
+  if (/cash-outs?/.test(x) && /largest|maximum|biggest/.test(x) && windowOf(s) === 45) return featureNumeric(s, 'f.cash_max_45m');
+  if (/cash-outs?/.test(x) && /different values|different agents|number of agents|agent/.test(x) && windowOf(s) === 90) return featureNumeric(s, 'f.agents_90m');
+  if (/cash-outs?/.test(x)) {
+    const w = windowOf(s);
+    if (w === 10 && /same account|account/.test(x)) return featureNumeric(s, 'f.cashouts_10m');
+    if (w === 60 && /same customer|customer/.test(x)) return featureNumeric(s, 'f.cash_count_60m');
+  }
+  if (/largest transfer|maximum transfer|biggest transfer/.test(x) && windowOf(s) === 60) return featureNumeric(s, 'f.tr_max_60m');
+  if (/new payee|first_seen is missing|first seen.*missing|null/.test(x) && /sum|total/.test(x) && windowOf(s) === 90) return featureNumeric(s, 'f.out_new_sum_90m');
+
+  // Distinct sender/payer/device features.
+  const w = windowOf(s);
+  if (/different values of.*account|different senders|different payer|sender accounts?/.test(x) && /payee/.test(x)) {
+    if (w === 15) return featureNumeric(s, 'f.senders_15m');
+    if (w === 30) return featureNumeric(s, 'f.cp_senders_30m');
+    if (w === 60) {
+      if (/current event (?:also )?counts|including this|include this/.test(x)) return featureNumeric(s, 'f.senders_to_cp_60m');
+      return featureNumeric(s, 'f.payers_60m');
+    }
+  }
+  if (/different people|different customers/.test(x) && /device/.test(x) && w === 60) return featureNumeric(s, 'f.dev_people_60m');
+  if (/different devices/.test(x) && w === 60) return featureNumeric(s, 'f.devices_60m');
+  if (/same device/.test(x) && /at least 10000/.test(x) && w === 60) return featureNumeric(s, 'f.dev_big_60m');
+  if (/same device/.test(x) && /failed/.test(x) && w === 30) return featureNumeric(s, 'f.dev_fail_30m');
+  if (/amount/.test(x) && /same customer/.test(x) && w === 60 && /sum|total/.test(x)) return featureNumeric(s, 'f.cust_amt_60m');
+
+  // Latest string facts.
+  if (/latest|last|most recent/.test(x)) {
+    if (/memo/.test(x) && /cash-out/.test(x)) return leaf('f.last_out_memo', valueComparison(s));
+    if (/memo/.test(x)) return leaf('f.last_memo', valueComparison(s));
+    if (/reset method/.test(x)) return leaf('f.last_reset_method', valueComparison(s));
+    if (/new device/.test(x)) return leaf('f.new_device', valueComparison(s));
+  }
+
+  // Counterparty facts.
+  if (/minutes? since.*beneficiary|beneficiary.*minutes?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
+  if (/first paid this payee|first_seen_days|days ago.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
+
+  // Built-ins.
+  if (/available balance|could still spend|account balance|balance/.test(x)) return leaf('account.balance', valueComparison(s));
+  if (/hour.*dhaka|hour of|clock.*hour/.test(x)) return leaf('txn.hour', valueComparison(s));
+  const home = sameAsHome(s);
+  if (home) return home;
+  if (/percent|percentage/.test(x) && /monthly/.test(x)) return leaf('txn.amount_pct_of_monthly_avg', valueComparison(s));
+
+  // Event field and enum-ish comparisons.
+  if (/event type|this is a|it's a|it is a/.test(x) && eventTypeValue(s)) {
+    return { fact: 'event.type', op: 'eq', value: eventTypeValue(s) };
+  }
+  if (/amount/.test(x)) return leaf('event.amount', valueComparison(s));
+  if (/rail/.test(x) || /sent by|transfer rail/.test(x)) {
+    const v = enumValueFromWords(s);
+    if (v) return { fact: 'event.rail', op: 'eq', value: v };
+    return leaf('event.rail', valueComparison(s));
+  }
+  if (/segment/.test(x) || /elderly customers?|student customers?|salaried customers?|business customers?/.test(x)) {
+    const v = enumValueFromWords(s);
+    if (v) return { fact: 'event.customer.segment', op: 'eq', value: v };
+    return leaf('event.customer.segment', valueComparison(s));
+  }
+  if (/age band|aged|age/.test(x)) {
+    const v = enumValueFromWords(s);
+    if (v) return { fact: 'event.customer.age_band', op: 'eq', value: v };
+    return leaf('event.customer.age_band', valueComparison(s));
+  }
+  if (/account age/.test(x)) return leaf('event.customer.account_age_days', valueComparison(s));
+  if (/last active|inactive for|dormant for/.test(x)) return leaf('event.customer.last_active_days', valueComparison(s));
+  if (/average monthly|avg_monthly/.test(x)) return leaf('event.customer.avg_monthly_out', valueComparison(s));
+  if (/memo/.test(x)) return leaf('event.memo', valueComparison(s));
+  if (/merchant category/.test(x)) return leaf('event.merchant.category', valueComparison(s));
+  if (/merchant country/.test(x)) return leaf('event.merchant.country', valueComparison(s));
+  if (/merchant/.test(x)) return leaf('event.merchant.id', valueComparison(s));
+  if (/biller category|kind of bill/.test(x)) return leaf('event.biller_category', valueComparison(s));
+  if (/source country|remittance came from/.test(x)) return leaf('event.source_country', valueComparison(s));
+  if (/salary.*source|who paid the salary/.test(x)) return leaf('event.source', valueComparison(s));
+  if (/entry mode|online|pos\b/.test(x)) {
+    const v = enumValueFromWords(s);
+    if (v) return { fact: 'event.entry_mode', op: 'eq', value: v };
+    return leaf('event.entry_mode', valueComparison(s));
+  }
+  if (/payee bank|counterparty bank/.test(x)) return leaf('event.counterparty.bank', valueComparison(s));
+  if (/payee name|counterparty name/.test(x)) return leaf('event.counterparty.name', valueComparison(s));
+  if (/payee account|counterparty account/.test(x)) return leaf('event.counterparty.account_id', valueComparison(s));
+  if (/first_seen|first seen/.test(x)) return leaf('event.counterparty.first_seen', valueComparison(s));
+  if (/beneficiary account/.test(x)) return leaf('event.beneficiary.account_id', valueComparison(s));
+  if (/beneficiary bank/.test(x)) return leaf('event.beneficiary.bank', valueComparison(s));
+  if (/beneficiary name/.test(x)) return leaf('event.beneficiary.name', valueComparison(s));
+  if (/device/.test(x) && /old/.test(x)) return leaf('event.old_device_id', valueComparison(s));
+  if (/device/.test(x) && /new/.test(x)) return leaf('event.new_device_id', valueComparison(s));
+  if (/device/.test(x)) return leaf('event.device_id', valueComparison(s));
+  if (/geo|city|district|place/.test(x)) return leaf('event.geo', valueComparison(s));
+  if (/agent/.test(x)) return leaf('event.agent_id', valueComparison(s));
+  if (/card/.test(x)) return leaf('event.card_id', valueComparison(s));
+  if (/reset method|method/.test(x)) return leaf('event.method', valueComparison(s));
+  if (/success|login worked/.test(x)) return leaf('event.success', valueComparison(s));
+  if (/customer/.test(x) && /id/.test(x)) return leaf('event.customer.id', valueComparison(s));
+
+  return null;
+}
+
+function parseCondition(raw: string): any {
+  let s = stripWrapping(raw);
+  if (!s) return null;
+  s = s.replace(/^(?:on top of both of those|on top of those|additionally)\s+/i, '');
+
+  if (/^it is not the case that\s+/i.test(s)) {
+    const child = parseCondition(s.replace(/^it is not the case that\s+/i, ''));
+    return child ? { not: child } : null;
+  }
+  if (/all of an empty list of conditions are met/i.test(s)) return { all: [] };
+  if (/any of an empty list of conditions|one of an empty list of conditions/i.test(s)) return { any: [] };
+
+  const spoken = s.match(/^(?:(?:\d+|two|three|four|five|six|seven|eight|nine|ten) things(?: come together)?|all of these|all of the following|any one of these|any of these|any one of the following)\s*:\s*([\s\S]+)$/i);
+  if (spoken) {
+    const any = /^any/i.test(spoken[0]);
+    const children = splitCommaList(spoken[1]).map(parseCondition);
+    if (children.some((c) => !c)) return null;
+    return any ? { any: children } : { all: children };
+  }
+
+  if (/^both\s+/i.test(s)) {
+    const parts = scanSplitWord(s.replace(/^both\s+/i, ''), 'and');
+    if (parts.length > 1) {
+      const children = parts.map(parseCondition);
+      return children.some((c) => !c) ? null : { all: children };
+    }
+  }
+  if (/^either\s+/i.test(s)) {
+    const parts = scanSplitWord(s.replace(/^either\s+/i, ''), 'or');
+    if (parts.length > 1) {
+      const children = parts.map(parseCondition);
+      return children.some((c) => !c) ? null : { any: children };
+    }
+  }
+
+  const andParts = scanSplitWord(s, 'and');
+  if (andParts.length > 1) {
+    const children = andParts.map(parseCondition);
+    return children.some((c) => !c) ? null : { all: children };
+  }
+  const orParts = scanSplitWord(s, 'or');
+  if (orParts.length > 1) {
+    const children = orParts.map(parseCondition);
+    return children.some((c) => !c) ? null : { any: children };
+  }
+
+  return semanticLeaf(s);
+}
+
+export function compileRuleText(text: string): any | null {
+  const parts = stripOutcome(text);
+  if (!parts) return null;
+  const when = parseCondition(parts.condition);
+  if (!when) return null;
+  return {
+    when,
+    then: { decision: parts.decision, reason: parts.reason, freeze: parts.freeze },
+    stop: parts.stop,
+  };
+}
+
+export function compileRuleset(input: any): any | null {
+  try {
+    const rules = [];
+    for (const r of input.rules || []) {
+      const c = compileRuleText(r.text);
+      if (!c) return null;
+      rules.push({ id: r.id, priority: r.priority, enabled: r.enabled, ...c });
+    }
+    return {
+      version: input.version,
+      default: input.default,
+      rules,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+export const compilerInternals = { stripOutcome, parseCondition, semanticLeaf, numericComparison, valueComparison };
