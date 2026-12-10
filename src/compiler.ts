@@ -219,7 +219,7 @@ function leaf(fact: string, cmp: { op: string; value: any } | null) {
 }
 
 function windowOf(s: string): number | null {
-  const m = s.match(/(?:in|during)\s+the\s+(\d+)\s+minutes?\s+before/i);
+  const m = s.match(/(?:in|during|over)\s+the\s+(?:past\s+|previous\s+)?(\d+)\s+minutes?\s+(?:before|prior to|leading up to)/i);
   return m ? Number(m[1]) : null;
 }
 
