@@ -22,9 +22,17 @@ function normalizeWhitespaceOutsideQuotes(text: string): string {
 }
 
 function cleanText(text: string): string {
-  return normalizeWhitespaceOutsideQuotes(text
-    .replace(/[’‘]/g, "'")
-    .replace(/[“”]/g, '"'));
+  let normalized = '';
+  let quote = false;
+  for (const ch of text) {
+    if (ch === '"') {
+      quote = !quote;
+      normalized += ch;
+    } else if (!quote && /[’‘]/.test(ch)) normalized += "'";
+    else if (!quote && /[“”]/.test(ch)) normalized += '"';
+    else normalized += ch;
+  }
+  return normalizeWhitespaceOutsideQuotes(normalized);
 }
 
 function stripWrapping(s: string): string {
@@ -69,7 +77,7 @@ function splitCommaList(s: string): string[] {
     if (quote) continue;
     if (ch === '(') depth++;
     else if (ch === ')') depth--;
-    else if (ch === ',' && depth === 0) {
+    else if ((ch === ',' || ch === ';') && depth === 0) {
       parts.push(s.slice(start, i));
       start = i + 1;
     }
