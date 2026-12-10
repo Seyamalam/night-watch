@@ -68,6 +68,13 @@ function maskQuoted(text: string): string {
   return out;
 }
 
+function protectEventTypeLists(s: string): string {
+  const type = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?)';
+  const series = new RegExp(`\\b(${type}(?:\\s*,\\s*${type})+\\s+or\\s+${type})\\b`, 'gi');
+  const pair = new RegExp(`\\b(${type}\\s+or\\s+${type})\\b`, 'gi');
+  return s.replace(series, '($1)').replace(pair, '($1)');
+}
+
 function stripOutcome(text: string): { condition: string; decision: string; reason: string; freeze: boolean; stop: boolean } | null {
   const s = cleanText(text);
   const masked = maskQuoted(s);
@@ -264,6 +271,9 @@ function semanticLeaf(raw: string): any {
   if (/successful(?:ly)?[^\n]*log ?in|last logged in/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x)) return featureNumeric(s, 'f.mins_since_login');
   if (/outgoing payment/.test(x) && /minutes?\s+ago|minutes?\s+since/.test(x) && !/in the \d+ minutes/.test(x)) return featureNumeric(s, 'f.mins_since_out');
 
+  // Device-specific failed logins must win over customer failed-login features.
+  if (/same device/.test(x) && /failed/.test(x) && windowOf(s) === 30) return featureNumeric(s, 'f.dev_fail_30m');
+
   // Failed-login count windows.
   if (/failed (?:to )?log ?in|failed login/.test(x) && /times?|count|number/.test(x)) {
     const w = windowOf(s);
@@ -324,7 +334,6 @@ function semanticLeaf(raw: string): any {
   if (/different people|different customers/.test(x) && /device/.test(x) && w === 60) return featureNumeric(s, 'f.dev_people_60m');
   if (/different devices/.test(x) && w === 60) return featureNumeric(s, 'f.devices_60m');
   if (/same device/.test(x) && /at least 10000/.test(x) && w === 60) return null;
-  if (/same device/.test(x) && /failed/.test(x) && w === 30) return featureNumeric(s, 'f.dev_fail_30m');
   if (/amount/.test(x) && /same customer/.test(x) && w === 60 && /sum|total/.test(x)) return featureNumeric(s, 'f.cust_amt_60m');
 
   // Latest string facts.
@@ -414,6 +423,7 @@ function parseCondition(raw: string): any {
   let s = stripWrapping(raw);
   if (!s) return null;
   s = s.replace(/^(?:on top of both of those|on top of those|additionally)\s+/i, '');
+  s = protectEventTypeLists(s);
 
   if (/^it is not the case that\s+/i.test(s)) {
     const child = parseCondition(s.replace(/^it is not the case that\s+/i, ''));
