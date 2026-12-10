@@ -54,7 +54,7 @@ function scanSplitWord(s: string, word: string): string[] {
     if (depth === 0 && s.startsWith(w, i)) {
       const rest = s.slice(i + w.length).trimStart().toLowerCase();
       // "or more" and "or less" are comparison operators, not logical OR.
-      if (word === 'or' && (rest.startsWith('more') || rest.startsWith('less') || rest.startsWith('null'))) continue;
+      if (word === 'or' && (rest.startsWith('more') || rest.startsWith('less') || rest.startsWith('null') || rest.startsWith('district'))) continue;
       if (word === 'and' && rest.startsWith('whose time')) continue;
       parts.push(s.slice(start, i));
       i += w.length - 1;
@@ -122,7 +122,10 @@ function replaceOutsideQuotes(s: string, re: RegExp, replacement: string): strin
 function protectEventTypeLists(s: string): string {
   const enumTerm = '(?:transfers?|logins?|MFS cash-outs?|card payments?|bill payments?|device changes?|SIM swaps?|password resets?|beneficiary adds?|salary credits?|incoming remittances?|analyst verdicts?|rules updates?|session starts?|session ends?|BEFTN|NPSB|RTGS|INTERNAL|ELDERLY|STUDENT|SALARIED|BUSINESS|EXPAT_FAMILY|GENERAL|18-25|26-35|36-45|46-59|60\\+|ONLINE|POS|LEGIT|FRAUD)';
   const seriesOrPair = new RegExp(`\\b(${enumTerm}(?:\\s*,\\s*${enumTerm})*(?:\\s*,)?\\s+or\\s+${enumTerm})(?![\\w+])`, 'gi');
-  return replaceOutsideQuotes(s, seriesOrPair, '($1)');
+  let out = replaceOutsideQuotes(s, seriesOrPair, '($1)');
+  out = replaceOutsideQuotes(out, /(?<![\w-])(-?\d+(?:\s*,\s*-?\d+)*(?:\s*,)?\s+or\s+-?\d+)(?![\w-])/g, '($1)');
+  out = out.replace(/((?:"[^"]*")(?:\s*,\s*"[^"]*")*(?:\s*,)?\s+or\s+"[^"]*")/g, '($1)');
+  return out;
 }
 
 function stripOutcome(text: string): { condition: string; decision: string; reason: string; freeze: boolean; stop: boolean } | null {
@@ -169,6 +172,13 @@ function stripOutcome(text: string): { condition: string; decision: string; reas
   condition = condition.replace(/\.?\s*once that matches,?\s*(?:and\s*)?(?:don't|do not) check any further rules\.?$/i, '');
   condition = condition.replace(/\.?\s*(?:and\s+)?(?:don't|do not) check any further rules\.?$/i, '');
   condition = condition.replace(/\.?\s*(?:and\s+)?keep checking the rest\.?$/i, '');
+  for (let i = 0; i < 3; i++) {
+    const beforeCleanup = condition;
+    condition = condition.replace(/\.?\s*(?:and\s+)?(?:don't|do not) check any further rules\.?$/i, '');
+    condition = condition.replace(/\.?\s*(?:and\s+)?freeze the account\.?$/i, '');
+    condition = stripWrapping(condition);
+    if (condition === beforeCleanup) break;
+  }
   condition = stripWrapping(condition);
 
   if (!condition) return null;
@@ -210,7 +220,7 @@ function numericComparison(s: string): { op: string; value: number } | null {
     [/\b(-?\d+)\s*(?:taka|times|time|minutes?\s+ago|minutes|minute|days?\s+ago|days?|percent|%)?\s+or less\b/i, 'lte'],
     [/\bmore than\s+(-?\d+)\b/i, 'gt'],
     [/\bless than\s+(-?\d+)\b/i, 'lt'],
-    [/\b(?:equal to|equals)\s+the number\s+(-?\d+)\b/i, 'eq'],
+    [/\b(?:equal(?:\s+to)?|equals(?:\s+to)?)\s+(?:the number\s+)?(-?\d+)\b/i, 'eq'],
     [/\b(?:is|was|were|are)\s+exactly\s+(-?\d+)\b/i, 'eq'],
     [/\b(?:is|was|were|are|equals?)\s+(-?\d+)(?:\s*(?:taka|minutes?|days?|percent|%))?\s*$/i, 'eq'],
   ];
@@ -223,10 +233,11 @@ function numericComparison(s: string): { op: string; value: number } | null {
 
 function valueComparison(s: string): { op: string; value: any } | null {
   if (/is missing or null|are missing or null|missing or null/i.test(s)) return { op: 'is_missing', value: null };
-  if (/contains any of these, ignoring case/i.test(s)) return { op: 'contains_any', value: parseList(s) };
+  if (/contains any of these, ignoring case|contains any of an empty list/i.test(s)) return { op: 'contains_any', value: parseList(s) };
   if (/is none of|are none of|none of an empty list/i.test(s)) return { op: 'not_in', value: parseList(s) };
   if (/is one of|are one of|(?<!n)one of an empty list/i.test(s)) return { op: 'in', value: parseList(s) };
   if (/is not equal to|is something other than|are not equal to/i.test(s)) {
+    if (/\bnull\b\s*$/i.test(s)) return { op: 'neq', value: null };
     const q = s.match(/"([^"]*)"/);
     if (q) return { op: 'neq', value: q[1] };
     const n = s.match(/(-?\d+)(?:\s*(?:taka|minutes?|days?|percent|%))?\s*$/i);
@@ -236,8 +247,9 @@ function valueComparison(s: string): { op: string; value: any } | null {
   }
   const nc = numericComparison(s);
   if (nc) return nc;
-  if (/\b(?:is|was|were|are|equals?)\s+true\b/i.test(s)) return { op: 'eq', value: true };
-  if (/\b(?:is|was|were|are|equals?)\s+false\b/i.test(s)) return { op: 'eq', value: false };
+  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+null\b/i.test(s)) return { op: 'eq', value: null };
+  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+true\b/i.test(s)) return { op: 'eq', value: true };
+  if (/\b(?:is|was|were|are|equals?|equal(?:\s+to)?)\s+false\b/i.test(s)) return { op: 'eq', value: false };
   const quoted = [...s.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
   if (quoted.length) return { op: 'eq', value: quoted[quoted.length - 1] };
   return null;
@@ -378,6 +390,8 @@ function semanticLeaf(raw: string): any {
   // steal aggregate feature phrases such as sums to new payees.
   if (/whether\s+(?:the\s+)?payee is new/.test(x)) return leaf('counterparty.is_new', valueComparison(s) || { op: 'eq', value: true });
   const featureLike = /sum|total|\bnumber\s+of\b|count|largest|maximum|biggest|in the \d+ minutes|before this one|before this event/.test(x);
+  const includesCurrent = /current event (?:also )?(?:counts|counting)|including this|include this|counting this|this one included/.test(x);
+  const excludesCurrent = /current event does not count|current event (?:is )?not counting|does not count the current|excluding this|not counting this/.test(x);
   if (!featureLike && /payee[^\n]*(?:never paid before|has not paid|have not paid)|not paid this payee|never paid this payee|never paid before|new payee|payee is new/.test(x)) {
     return { fact: 'counterparty.is_new', op: 'eq', value: true };
   }
@@ -399,13 +413,16 @@ function semanticLeaf(raw: string): any {
   if ((/outgoing payment/.test(x) || (/latest[^\n]*(?:transfer|cash-out|card payment|bill payment)/.test(x) && /same account/.test(x))) && minutesSinceWording && !/in the \d+ minutes/.test(x)) return featureNumeric(s, 'f.mins_since_out');
 
   // Device-specific failed logins must win over customer failed-login features.
-  if (/same device/.test(x) && /failed/.test(x) && windowOf(s) === 30) return featureNumeric(s, 'f.dev_fail_30m');
+  if (/same device/.test(x) && (/failed/.test(x) || /success\s+(?:equals?|is|was)\s+false/.test(x)) && windowOf(s) === 30) return featureNumeric(s, 'f.dev_fail_30m');
 
   // Failed-login count windows.
-  if (/failed (?:to )?log ?in|failed login/.test(x) && /times?|count|number/.test(x)) {
+  const failedLoginCount = (/failed (?:to )?log ?in|failed login/.test(x) || (/\blogins?\b/.test(x) && /success\s+(?:equals?|is|was)\s+false/.test(x))) && /times?|count|number/.test(x);
+  if (failedLoginCount) {
     const w = windowOf(s);
-    if (w === 25) return featureNumeric(s, 'f.failed_25m');
-    if (w && [20, 30, 45, 60].includes(w)) return featureNumeric(s, `f.failed_logins_${w}m`);
+    if (!includesCurrent) {
+      if (w === 25) return featureNumeric(s, 'f.failed_25m');
+      if (w && [20, 30, 45, 60].includes(w)) return featureNumeric(s, `f.failed_logins_${w}m`);
+    }
     return unknownLeaf(s);
   }
 
@@ -417,10 +434,10 @@ function semanticLeaf(raw: string): any {
     const countLike = /number|count|times|payments?/.test(x) && !/sum|total|amount/.test(x);
     const sumLike = /sum|total|combined|amount/.test(x);
     if (sumLike && w) {
-      if (/current event (?:also )?(?:counts|counting)|including this|include this|counting this|this one included/.test(x) && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
-      if ([15, 30, 60, 90].includes(w)) return featureNumeric(s, `f.out_sum_${w}m`);
+      if (includesCurrent && w === 30) return featureNumeric(s, 'f.out_sum_30m_inc');
+      if (!includesCurrent && [15, 30, 60, 90].includes(w)) return featureNumeric(s, `f.out_sum_${w}m`);
     }
-    if (countLike && w) {
+    if (countLike && w && !includesCurrent) {
       if (w === 60) return featureNumeric(s, 'f.out_cnt_60m');
       if ([10, 15, 20, 25, 30].includes(w)) return featureNumeric(s, `f.out_count_${w}m`);
     }
@@ -428,44 +445,48 @@ function semanticLeaf(raw: string): any {
   }
 
   // Common count/max features.
-  if (/bill payments?/.test(x) && windowOf(s) === 20) return featureNumeric(s, 'f.bills_20m');
+  if (/bill payments?/.test(x) && windowOf(s) === 20) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.bills_20m');
   if (/card payments?/.test(x) && /largest|maximum|biggest/.test(x)) {
     const w = windowOf(s);
-    if (w === 120) return featureNumeric(s, 'f.card_max_120m');
-    if (w === 30) return featureNumeric(s, 'f.card_max_30m');
+    if (w === 120) return excludesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.card_max_120m');
+    if (w === 30) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.card_max_30m');
   }
-  if (/card payments?/.test(x) && /small|at most 100|100 taka or less/.test(x) && windowOf(s) === 10) return tailFeatureNumeric(s, 'f.small_card_10m');
+  if (/card payments?/.test(x) && /small|at most 100|100 taka or less/.test(x) && windowOf(s) === 10) return includesCurrent ? unknownLeaf(s) : tailFeatureNumeric(s, 'f.small_card_10m');
   if (/card payments?/.test(x)) {
     const w = windowOf(s);
-    if (w === 5) return featureNumeric(s, 'f.card_cnt_5m');
-    if (w === 10) return featureNumeric(s, 'f.card_count_10m');
-    if (w === 15) return featureNumeric(s, 'f.card_txn_15m');
-    if (w === 30) return featureNumeric(s, 'f.card_30m');
+    if (!includesCurrent) {
+      if (w === 5) return featureNumeric(s, 'f.card_cnt_5m');
+      if (w === 10) return featureNumeric(s, 'f.card_count_10m');
+      if (w === 15) return featureNumeric(s, 'f.card_txn_15m');
+      if (w === 30) return featureNumeric(s, 'f.card_30m');
+    }
   }
-  if (/cash-outs?/.test(x) && /largest|maximum|biggest/.test(x) && windowOf(s) === 45) return featureNumeric(s, 'f.cash_max_45m');
-  if (/cash-outs?/.test(x) && /different values|different agents|number of agents|agent/.test(x) && windowOf(s) === 90) return featureNumeric(s, 'f.agents_90m');
+  if (/cash-outs?/.test(x) && /largest|maximum|biggest/.test(x) && windowOf(s) === 45) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.cash_max_45m');
+  if (/cash-outs?/.test(x) && /different values|different agents|number of agents|agent/.test(x) && windowOf(s) === 90) return excludesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.agents_90m');
   if (/cash-outs?/.test(x)) {
     const w = windowOf(s);
-    if (w === 10 && /same account|account/.test(x)) return featureNumeric(s, 'f.cashouts_10m');
-    if (w === 60 && /same customer|customer/.test(x)) return featureNumeric(s, 'f.cash_count_60m');
+    if (!includesCurrent) {
+      if (w === 10 && /same account|account/.test(x)) return featureNumeric(s, 'f.cashouts_10m');
+      if (w === 60 && /same customer|customer/.test(x)) return featureNumeric(s, 'f.cash_count_60m');
+    }
   }
-  if (/largest|maximum|biggest/.test(x) && /transfer/.test(x) && !/cash-out|card payment|bill payment/.test(x) && windowOf(s) === 60) return featureNumeric(s, 'f.tr_max_60m');
-  if (/new payee|never paid|not paid this payee|first_seen is missing|first seen.*missing|null/.test(x) && /sum|total/.test(x) && windowOf(s) === 90) return featureNumeric(s, 'f.out_new_sum_90m');
+  if (/largest|maximum|biggest/.test(x) && /transfer/.test(x) && !/cash-out|card payment|bill payment/.test(x) && windowOf(s) === 60) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.tr_max_60m');
+  if (/new payee|never paid|not paid this payee|first_seen is missing|first seen.*missing|null/.test(x) && /sum|total/.test(x) && windowOf(s) === 90) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.out_new_sum_90m');
 
   // Distinct sender/payer/device features.
   const w = windowOf(s);
   if (/different values of.*account|different senders|different payer|sender accounts?/.test(x) && /payee/.test(x)) {
-    if (w === 15) return featureNumeric(s, 'f.senders_15m');
-    if (w === 30) return featureNumeric(s, 'f.cp_senders_30m');
+    if (w === 15) return excludesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.senders_15m');
+    if (w === 30) return excludesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.cp_senders_30m');
     if (w === 60) {
-      if (/current event (?:also )?counts|including this|include this|counting this/.test(x)) return featureNumeric(s, 'f.senders_to_cp_60m');
+      if (/current event (?:also )?(?:counts|counting)|including this|include this|counting this/.test(x)) return featureNumeric(s, 'f.senders_to_cp_60m');
       return featureNumeric(s, 'f.payers_60m');
     }
   }
-  if (/different people|different customers/.test(x) && /device/.test(x) && w === 60) return featureNumeric(s, 'f.dev_people_60m');
-  if (/different devices/.test(x) && w === 60) return featureNumeric(s, 'f.devices_60m');
-  if (/same device/.test(x) && /at least 10000|10000 taka or more/.test(x) && w === 60 && /transfer|cash-out/.test(x)) return tailFeatureNumeric(s, 'f.dev_big_60m');
-  if (/amount/.test(x) && /same customer/.test(x) && w === 60 && /sum|total/.test(x)) return featureNumeric(s, 'f.cust_amt_60m');
+  if (/different people|different customers|different values of(?: the)? customers?/.test(x) && /device/.test(x) && w === 60) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.dev_people_60m');
+  if (/different devices|different values of(?: the)? devices?/.test(x) && w === 60) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.devices_60m');
+  if (/same device/.test(x) && /at least 10000|10000 taka or more/.test(x) && w === 60 && /transfer|cash-out/.test(x)) return includesCurrent ? unknownLeaf(s) : tailFeatureNumeric(s, 'f.dev_big_60m');
+  if (/amount/.test(x) && /same customer/.test(x) && w === 60 && /sum|total/.test(x)) return includesCurrent ? unknownLeaf(s) : featureNumeric(s, 'f.cust_amt_60m');
 
   // Latest string facts.
   if (/latest|last|most recent/.test(x)) {
@@ -476,6 +497,7 @@ function semanticLeaf(raw: string): any {
   }
 
   // Counterparty facts.
+  if (/minutes?/.test(x) && /beneficiary/.test(x) && /added|adds?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
   if (/minutes? since.*beneficiary|beneficiary.*minutes?/.test(x)) return featureNumeric(s, 'counterparty.mins_since_beneficiary_add');
   if (/first paid this payee|first_seen_days|days ago.*first paid|days since.*first paid|how many days.*first paid/.test(x)) return featureNumeric(s, 'counterparty.first_seen_days');
 
